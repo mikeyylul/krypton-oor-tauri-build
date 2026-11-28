@@ -168,10 +168,24 @@ for (const fragment of [
 }
 if (desktopSource.includes('id: "quotes"') || desktopSource.includes("function QuotesView(")) throw new Error("Retired quote UI remains");
 if (!rustSource.includes("fn finish_close") || !rustSource.includes("krypton-before-close")) throw new Error("Native close must flush edits");
-for (const fragment of ["fn save_export_file", "SaveFileDialog", "contents_base64", "save_export_file,"]) {
+for (const fragment of [
+  "fn save_export_file",
+  "SaveFileDialog",
+  "fn save_backup_file",
+  "dirs::download_dir()",
+  'std::env::var_os("USERPROFILE")',
+  'profile.join("Downloads")',
+  "unique_backup_path",
+  "contents_base64",
+  "save_export_file,",
+  "save_backup_file,",
+]) {
   if (!rustSource.includes(fragment)) throw new Error("Missing native Windows export behavior: " + fragment);
 }
-if (!desktopSource.includes('desktopInvoke<string | null>("save_export_file"')) {
+if (!desktopSource.includes('options.nativeCommand ?? "save_export_file"')) {
   throw new Error("Excel exports must use the native Windows save command");
 }
-console.log("Validated Version 78 active-only Job Excel Format, Krypton Dock Date output, native Windows Excel save, and source parity.");
+if (!desktopSource.includes('{ nativeCommand: "save_backup_file" }')) {
+  throw new Error("Complete Backup must save directly to the Windows Downloads folder");
+}
+console.log("Validated Version 79 direct-to-Downloads backup, exact-path feedback, and Version 78 source parity.");

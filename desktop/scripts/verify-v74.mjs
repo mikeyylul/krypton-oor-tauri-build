@@ -207,16 +207,16 @@ try {
     window.__nativeExport = null;
     window.__TAURI_INTERNALS__ = {
       invoke: async (command, args) => {
-        if (command !== "save_export_file") return null;
+        if (command !== "save_backup_file") return null;
         window.__nativeExport = { command, args };
         return `C:\\Users\\Test\\Downloads\\${args.defaultName}`;
       },
     };
   });
   await page.getByRole("button", { name: "Export complete backup", exact: true }).click();
-  await page.getByText("Complete Excel backup saved.").waitFor();
+  await page.getByText(/Complete backup saved to C:\\Users\\Test\\Downloads\\Krypton-Solutions-OOR-Complete-Backup-/).waitFor();
   const nativeBackup = await page.evaluate(() => window.__nativeExport);
-  assert.equal(nativeBackup.command, "save_export_file");
+  assert.equal(nativeBackup.command, "save_backup_file");
   assert.match(nativeBackup.args.defaultName, /^Krypton-Solutions-OOR-Complete-Backup-\d{4}-\d{2}-\d{2}\.xlsx$/);
   assert(nativeBackup.args.contentsBase64.startsWith("UEs"), "Native save receives an XLSX ZIP payload");
   const nativeWorkbook = XLSX.read(Buffer.from(nativeBackup.args.contentsBase64, "base64"));
@@ -251,7 +251,7 @@ try {
   assert(jobExcelHtml.includes(expectedKryptonDock), "Job Excel Format uses Krypton Dock Date");
   assert(!jobExcelHtml.includes("91004"), "Completed job is not copied");
   assert.deepEqual(errors, []);
-  console.log("PASS: Version 78 active-only Job Excel Format with Krypton Dock Date and all Version 70-77 regressions.");
+  console.log("PASS: Version 79 direct-to-Downloads backup with all Version 70-78 regressions.");
 } finally {
   await browser?.close();
   if (process.platform === "win32") spawn("taskkill", ["/pid", String(server.pid), "/T", "/F"]);

@@ -205,8 +205,11 @@ function bytesToBase64(bytes: Uint8Array) {
 async function downloadWrappedWorkbook(
   workbook: XLSX.WorkBook,
   filename: string,
-  options: { completedJobsChart?: boolean } = {},
-): Promise<boolean> {
+  options: {
+    completedJobsChart?: boolean;
+    nativeCommand?: "save_export_file" | "save_backup_file";
+  } = {},
+): Promise<boolean | string | null> {
   const cfb = (XLSX as any).CFB;
   const archive = cfb.read(new Uint8Array(XLSX.write(workbook, {
     type: "array", bookType: "xlsx", compression: false,
@@ -229,11 +232,14 @@ async function downloadWrappedWorkbook(
   const bytes = new Uint8Array(cfb.write(archive, {
     type: "buffer", fileType: "zip", compression: false,
   }));
-  const nativeSave = desktopInvoke<string | null>("save_export_file", {
-    defaultName: filename,
-    contentsBase64: bytesToBase64(bytes),
-  });
-  if (nativeSave) return (await nativeSave) !== null;
+  const nativeSave = desktopInvoke<string | null>(
+    options.nativeCommand ?? "save_export_file",
+    {
+      defaultName: filename,
+      contentsBase64: bytesToBase64(bytes),
+    },
+  );
+  if (nativeSave) return await nativeSave;
 
   const url = URL.createObjectURL(new Blob([bytes], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -2862,10 +2868,20 @@ export default function Home() {
       const saved = await downloadWrappedWorkbook(
         workbook,
         `Krypton-Solutions-OOR-Complete-Backup-${chicagoDateKey()}.xlsx`,
+        { nativeCommand: "save_backup_file" },
       );
-      notify(saved ? "Complete Excel backup saved." : "Backup export canceled.");
-    } catch {
-      notify("The complete backup could not be saved. Please try again.");
+      if (typeof saved === "string") {
+        notify(`Complete backup saved to ${saved}`);
+      } else {
+        notify(saved ? "Complete Excel backup downloaded." : "Backup export canceled.");
+      }
+    } catch (error) {
+      const details = typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "Unknown Windows save error.";
+      notify(`The complete backup could not be saved: ${details}`);
     }
   }
 
@@ -3223,7 +3239,7 @@ export default function Home() {
           <div>
             <p className="eyebrow">Krypton Solutions OOR</p>
             <h1>{title}</h1>
-            <p className="date-line">Version 78 · {dateLabel(chicagoDateKey())}</p>
+            <p className="date-line">Version 79 · {dateLabel(chicagoDateKey())}</p>
           </div>
           <div className="topbar-actions">
             {(activeView === "commercial" || activeView === "aerospace") && (

@@ -239,6 +239,73 @@ fn save_export_file(
     Ok(Some(selected.to_string_lossy().into_owned()))
 }
 
+fn unique_backup_path(downloads: &std::path::Path, file_name: &str) -> PathBuf {
+    let requested = PathBuf::from(file_name);
+    let stem = requested
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or("Krypton-Solutions-OOR-Complete-Backup");
+    let extension = requested
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("xlsx");
+    let first = downloads.join(format!("{stem}.{extension}"));
+    if !first.exists() {
+        return first;
+    }
+    for suffix in 1..10_000 {
+        let candidate = downloads.join(format!("{stem} ({suffix}).{extension}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    downloads.join(format!("{stem}-{}.{}", std::process::id(), extension))
+}
+
+#[tauri::command]
+fn save_backup_file(default_name: String, contents_base64: String) -> Result<String, String> {
+    let file_name = PathBuf::from(default_name)
+        .file_name()
+        .and_then(|value| value.to_str())
+        .map(str::to_string)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "Krypton-Solutions-OOR-Complete-Backup.xlsx".to_string());
+    let file_name = if file_name.to_ascii_lowercase().ends_with(".xlsx") {
+        file_name
+    } else {
+        format!("{file_name}.xlsx")
+    };
+    let downloads = dirs::download_dir()
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .map(PathBuf::from)
+                .map(|profile| profile.join("Downloads"))
+        })
+        .ok_or_else(|| "Windows could not locate your Downloads folder.".to_string())?;
+    fs::create_dir_all(&downloads).map_err(|error| {
+        format!(
+            "Windows could not open or create your Downloads folder at {}: {error}",
+            downloads.display()
+        )
+    })?;
+    let selected = unique_backup_path(&downloads, &file_name);
+    let contents = STANDARD
+        .decode(contents_base64)
+        .map_err(|error| format!("The backup workbook data was invalid: {error}"))?;
+    fs::write(&selected, contents).map_err(|error| {
+        format!(
+            "The backup could not be written to {}: {error}",
+            selected.display()
+        )
+    })?;
+    let _ = Command::new("explorer.exe")
+        .arg("/select,")
+        .arg(&selected)
+        .spawn();
+    Ok(selected.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 fn finish_close(window: tauri::WebviewWindow) -> Result<(), String> {
     window.destroy().map_err(|error| error.to_string())
@@ -250,6 +317,7 @@ fn main() {
             select_rfq_customer_folder,
             create_rfq_folder,
             save_export_file,
+            save_backup_file,
             finish_close
         ])
         .setup(|app| {

@@ -1,5 +1,5 @@
-Krypton Solutions OOR 78.0.0 for Windows 11 x64
-Rebuilt from Version 69 with the requested Version 70–78 changes.
+Krypton Solutions OOR 79.0.0 for Windows 11 x64
+Rebuilt from Version 69 with the requested Version 70–79 changes.
 
 Open Overview and click Weekly Report below the overview summary cards.
 The Excel workbook contains Commercial, Aerospace, Customer Supplied, and Need Shortage Report sheets. It includes unreceived KSPs overdue or due through Sunday of the current Chicago calendar week and undated KSPs. Each sheet groups KSPs into one multiline row per job. Issued-part due dates use MM/DD/YYYY, and KS Purchasing Team Comments is included as a blank column. Undated entries sort last. Missing lists use the existing business-day calendar and a two-business-day purchasing target, including overdue targets.
@@ -20,6 +20,8 @@ Version 76 renames Shortage List Report to Weekly Report and adds an On Schedule
 Version 77 fixes Excel exports in the installed Windows app. Export Complete Backup and the other Excel exports now use a native Windows Save As dialog and write the workbook through the desktop application instead of relying on a WebView download link.
 
 Version 78 keeps completed jobs in their own Completed section and excludes them from Job Excel Format. The Job Excel Format date column is now Krypton Dock Date and uses the calculated or overridden Krypton Dock Date for each active job.
+
+Version 79 makes Complete Backup save directly into the current Windows user's Downloads folder, avoids the hidden PowerShell Save As dialog, uses a unique filename when a backup already exists, opens File Explorer with the saved backup selected, and reports the exact saved path or the actual Windows error.
 
 Use the installer under Installer, or run Portable/KryptonOOR.exe.
 The application identifier and existing job storage keys are retained.
