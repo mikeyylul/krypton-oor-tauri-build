@@ -19,6 +19,7 @@ import {
   Gauge,
   LayoutDashboard,
   Image as ImageIcon,
+  Mail,
   Menu,
   PackageCheck,
   Plus,
@@ -767,6 +768,32 @@ function projectConfirmationDraft(jobs: Job[]) {
     cc: (division === "Commercial" ? commercialProjectCc : aerospaceProjectCc).join(";"),
     bcc: projectConfirmationBcc.join(";"),
   };
+}
+
+async function openProjectConfirmationInOutlook(
+  jobs: Job[],
+  notify: (message: string) => void,
+) {
+  const request = desktopInvoke<string>(
+    "open_outlook_draft",
+    projectConfirmationDraft(jobs),
+  );
+  if (!request) {
+    notify(
+      "Project confirmation drafts can only be opened from the installed Windows app.",
+    );
+    return;
+  }
+  try {
+    await request;
+    notify("Classic Outlook project confirmation draft opened.");
+  } catch (error) {
+    notify(
+      typeof error === "string"
+        ? error
+        : "The job was saved, but Classic Outlook could not open the project confirmation draft.",
+    );
+  }
 }
 
 const emailCellStyle =
@@ -1971,186 +1998,6 @@ function reconcileAssemblyStatuses(jobs: Job[]) {
 }
 
 const starterJobs: Job[] = [];
-const exampleJobs: Job[] = [
-  {
-    id: "job-24618",
-    division: "Aerospace",
-    customer: "Orion Flight Systems",
-    jobNumber: "24618",
-    ksid: "KS-11842",
-    pnName: "CTRL-8842 Flight Controller",
-    pn: "CTRL-8842",
-    rev: "C",
-    quantity: "24",
-    projectType: "New",
-    contact: "Amanda Reyes",
-    dueDate: "2026-08-14",
-    customerDueDate: "2026-08-14",
-    poNumber: "PO-77194",
-    quoteNumber: "Q-26071",
-    status: "Waiting on Parts",
-    specialProcesses: ["Polymerics"],
-    otherSpecialProcess: "",
-    otherSpecialProcessTurnDays: 0,
-    polymericsOptions: ["Conformal Coating", "Staking"],
-    createdDate: "2026-07-20",
-    fabricationDockDate: "2026-07-22",
-    pcbDockDate: "2026-07-24",
-    pcbArrived: false,
-    fabricationTurnDays: 5,
-    assemblyTurnDays: 10,
-    polymericsTurnDays: 4,
-    externalTestingTurnDays: 0,
-    allPartsReceivedDate: "",
-    noShortageList: false,
-    acceptedPartials: false,
-    partialDeliveries: [],
-    smtDays: 2,
-    workflowCompleted: ["project-creation"],
-    shortages: [
-      {
-        id: "s-1",
-        kspNumber: "KSP-4401",
-        pnNumber: "RES-0402-10K",
-        quantity: "120",
-        dueDate: "2026-07-23",
-        customerSupplied: false,
-        comments: "Received with the first component shipment.",
-        complete: true,
-      },
-      {
-        id: "s-2",
-        kspNumber: "KSP-4402",
-        pnNumber: "IC-MCU-884",
-        quantity: "24",
-        dueDate: "2026-07-25",
-        customerSupplied: false,
-        comments: "Purchasing requested an updated supplier date.",
-        complete: false,
-      },
-    ],
-    notes: [
-      {
-        id: "n-1",
-        date: "2026-07-20",
-        createdAt: "2026-07-20T15:10:00",
-        text: "Project booked. BOM review complete and shortage list sent to purchasing.",
-      },
-    ],
-  },
-  {
-    id: "job-24596",
-    division: "Commercial",
-    customer: "Fujitsu",
-    jobNumber: "24596",
-    ksid: "KS-11790",
-    pnName: "NET-2208 Interface Board",
-    pn: "NET-2208",
-    rev: "B2",
-    quantity: "48",
-    projectType: "Repeat",
-    contact: "David Lee",
-    dueDate: "2026-08-07",
-    customerDueDate: "2026-08-02",
-    poNumber: "PO-88410",
-    quoteNumber: "Q-26042",
-    status: "SMT",
-    specialProcesses: ["External Testing"],
-    otherSpecialProcess: "",
-    otherSpecialProcessTurnDays: 0,
-    polymericsOptions: [],
-    createdDate: "2026-07-15",
-    fabricationDockDate: "2026-07-17",
-    pcbDockDate: "2026-07-18",
-    pcbArrived: true,
-    fabricationTurnDays: 4,
-    assemblyTurnDays: 8,
-    polymericsTurnDays: 0,
-    externalTestingTurnDays: 5,
-    allPartsReceivedDate: "2026-07-19",
-    noShortageList: false,
-    acceptedPartials: false,
-    partialDeliveries: [],
-    smtDays: 3,
-    workflowCompleted: [
-      "project-creation",
-      "shortage-list",
-      "fabrication-dock",
-      "kitting",
-    ],
-    shortages: [
-      {
-        id: "s-3",
-        kspNumber: "KSP-4368",
-        pnNumber: "CONN-44P",
-        quantity: "48",
-        dueDate: "2026-07-18",
-        customerSupplied: false,
-        comments: "Complete.",
-        complete: true,
-      },
-    ],
-    notes: [
-      {
-        id: "n-2",
-        date: "2026-07-20",
-        createdAt: "2026-07-20T09:25:00",
-        text: "Kitting complete. Job released to SMT line 2.",
-      },
-    ],
-  },
-  {
-    id: "job-24602",
-    division: "Commercial",
-    customer: "MedTech Instruments",
-    jobNumber: "24602",
-    ksid: "KS-11801",
-    pnName: "SENS-901 Main PCB",
-    pn: "SENS-901",
-    rev: "A",
-    quantity: "2",
-    projectType: "Assembly Only",
-    contact: "Priya Nair",
-    dueDate: "2026-08-10",
-    customerDueDate: "2026-08-08",
-    poNumber: "PO-99018",
-    quoteNumber: "Q-26055",
-    status: "Visual QC",
-    specialProcesses: ["Polymerics", "External Testing"],
-    otherSpecialProcess: "",
-    otherSpecialProcessTurnDays: 0,
-    polymericsOptions: ["Underfill"],
-    createdDate: "2026-07-17",
-    fabricationDockDate: "",
-    pcbDockDate: "",
-    pcbArrived: false,
-    fabricationTurnDays: 3,
-    assemblyTurnDays: 6,
-    polymericsTurnDays: 3,
-    externalTestingTurnDays: 4,
-    allPartsReceivedDate: "2026-07-18",
-    noShortageList: true,
-    acceptedPartials: false,
-    partialDeliveries: [],
-    smtDays: 2,
-    workflowCompleted: [
-      "project-creation",
-      "shortage-list",
-      "fabrication-dock",
-      "kitting",
-      "smt",
-    ],
-    shortages: [],
-    notes: [
-      {
-        id: "n-3",
-        date: "2026-07-20",
-        createdAt: "2026-07-20T13:40:00",
-        text: "TH assembly finished. Two boards moved to visual inspection.",
-      },
-    ],
-  },
-];
 
 const navItems: { id: View; label: string; icon: typeof LayoutDashboard }[] = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -2734,19 +2581,7 @@ export default function Home() {
         ? `Job #${job.jobNumber} created in ${job.customer}.`
         : `${createdJobs.length} linked PCBA, CCA, and LRU jobs created as one Project Family.`,
     );
-    const draft = projectConfirmationDraft(createdJobs);
-    const outlookRequest = desktopInvoke<string>("open_outlook_draft", draft);
-    if (outlookRequest) {
-      void outlookRequest
-        .then(() => notify("Outlook project confirmation draft opened."))
-        .catch((error) =>
-          notify(
-            typeof error === "string"
-              ? error
-              : "The job was created, but Outlook could not open the project confirmation draft.",
-          ),
-        );
-    }
+    void openProjectConfirmationInOutlook(createdJobs, notify);
   }
 
   async function createRfqFolder(division: Division) {
@@ -3447,7 +3282,7 @@ export default function Home() {
           <div>
             <p className="eyebrow">Krypton Solutions OOR</p>
             <h1>{title}</h1>
-            <p className="date-line">Version 80 · {dateLabel(chicagoDateKey())}</p>
+            <p className="date-line">Version 81 · {dateLabel(chicagoDateKey())}</p>
           </div>
           <div className="topbar-actions">
             {(activeView === "commercial" || activeView === "aerospace") && (
@@ -7421,6 +7256,52 @@ type OcrWord = {
   height: number;
 };
 
+type BookingOcrZone =
+  | "jobMatchId"
+  | "division"
+  | "jobNumberId"
+  | "ksid"
+  | "customer"
+  | "contact"
+  | "projectType"
+  | "quantity"
+  | "projectName"
+  | "projectPartNumber"
+  | "rev"
+  | "poNumber"
+  | "quoteNumber"
+  | "customerDueDate"
+  | "fabricationTurnDays"
+  | "assemblyTurnDays";
+
+type BookingOcrZones = Partial<Record<BookingOcrZone, string>>;
+
+const bookingOcrZoneDefinitions: Array<{
+  field: BookingOcrZone;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  whitelist?: string;
+}> = [
+  { field: "jobMatchId", left: 0.913, right: 0.998, top: 0, bottom: 0.079, whitelist: "0123456789" },
+  { field: "division", left: 0.38, right: 0.79, top: 0, bottom: 0.079 },
+  { field: "jobNumberId", left: 0.008, right: 0.079, top: 0.209, bottom: 0.258, whitelist: "0123456789" },
+  { field: "ksid", left: 0.008, right: 0.098, top: 0.337, bottom: 0.386, whitelist: "0123456789" },
+  { field: "customer", left: 0.11, right: 0.317, top: 0.337, bottom: 0.386 },
+  { field: "contact", left: 0.331, right: 0.55, top: 0.337, bottom: 0.386 },
+  { field: "projectType", left: 0.801, right: 0.985, top: 0.309, bottom: 0.382 },
+  { field: "quantity", left: 0.008, right: 0.098, top: 0.45, bottom: 0.499, whitelist: "0123456789" },
+  { field: "projectName", left: 0.331, right: 0.55, top: 0.45, bottom: 0.499 },
+  { field: "projectPartNumber", left: 0.557, right: 0.714, top: 0.45, bottom: 0.499 },
+  { field: "rev", left: 0.723, right: 0.773, top: 0.45, bottom: 0.499, whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-" },
+  { field: "poNumber", left: 0.01, right: 0.112, top: 0.684, bottom: 0.722, whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._/" },
+  { field: "quoteNumber", left: 0.119, right: 0.168, top: 0.684, bottom: 0.722, whitelist: "0123456789" },
+  { field: "customerDueDate", left: 0.802, right: 0.985, top: 0.684, bottom: 0.755, whitelist: "0123456789/:AMPamp " },
+  { field: "fabricationTurnDays", left: 0.802, right: 0.895, top: 0.928, bottom: 0.995, whitelist: "0123456789" },
+  { field: "assemblyTurnDays", left: 0.898, right: 0.995, top: 0.928, bottom: 0.995, whitelist: "0123456789" },
+];
+
 function wordsFromTsv(tsv: string) {
   return tsv
     .split(/\r?\n/)
@@ -7454,6 +7335,7 @@ function ocrPageSize(tsv: string) {
 function parseKryptonBookingScreenshot(
   tsv: string,
   text: string,
+  targeted: BookingOcrZones = {},
 ): Partial<JobDraft> & { division?: Division } {
   const words = wordsFromTsv(tsv);
   const page = ocrPageSize(tsv);
@@ -7484,60 +7366,89 @@ function parseKryptonBookingScreenshot(
       .replace(/[|{}\[\]()]/g, " ")
       .replace(/\s+/g, " ")
       .trim();
-  const identifier = (value: string) => value.match(/\b\d{5,}\b/)?.[0] ?? "";
+  const targetedValue = (field: BookingOcrZone) =>
+    cleanImportedCell(targeted[field] ?? "")
+      .replace(/^[|\s]+|[|\s]+$/g, "")
+      .trim();
+  const identifier = (value: string) => value.match(/\d{5,}/)?.[0] ?? "";
   const jobMatchId =
+    identifier(targetedValue("jobMatchId")) ||
     identifier(zone(0.88, 1, 0, 0.09)) ||
     text.match(/\bJob\s*Match\s*ID\s*[:#-]?\s*(\d{5,})\b/i)?.[1] ||
     "";
-  const jobNumberId = identifier(zone(0, 0.105, 0.19, 0.285));
+  const jobNumberId =
+    identifier(targetedValue("jobNumberId")) ||
+    identifier(zone(0, 0.105, 0.19, 0.285));
   const jobNumber =
     jobMatchId && jobNumberId && jobMatchId !== jobNumberId
       ? `${jobMatchId} - Child Job`
       : jobMatchId || jobNumberId;
-  const rawProjectName = cleanImportedCell(zone(0.325, 0.55, 0.43, 0.52));
+  const rawProjectName =
+    targetedValue("projectName") ||
+    cleanImportedCell(zone(0.325, 0.55, 0.43, 0.52));
   const namePartMatch = rawProjectName.match(
     /^(.+?)\s+Rev\s+([A-Z0-9.-]{1,8})\s*$/i,
   );
   const projectName = namePartMatch && plausiblePn(namePartMatch[1])
     ? `${namePartMatch[1].toUpperCase()} Rev ${namePartMatch[2].toUpperCase()}`
     : rawProjectName;
-  const projectPartNumber = namePartMatch && plausiblePn(namePartMatch[1])
-    ? namePartMatch[1]
-    : cleanImportedCell(zone(0.55, 0.715, 0.43, 0.52));
-  const rev = namePartMatch?.[2] ??
-    cleanImportedCell(zone(0.715, 0.78, 0.43, 0.52)).match(
-      /\b[A-Z0-9.-]{1,8}\b/i,
-    )?.[0] ?? "";
-  const projectTypeValue = zone(0.785, 1, 0.285, 0.41);
+  const projectPartNumber =
+    firstPlausibleOcrValue(
+      [targetedValue("projectPartNumber"), zone(0.55, 0.715, 0.43, 0.52), namePartMatch?.[1]],
+      plausiblePn,
+    );
+  const rev = firstPlausibleOcrValue(
+    [
+      targetedValue("rev").replace(/^Cc$/i, "C"),
+      cleanImportedCell(zone(0.715, 0.78, 0.43, 0.52)).match(/\b[A-Z0-9.-]{1,8}\b/i)?.[0],
+      namePartMatch?.[2],
+    ],
+    plausibleRev,
+  ).toUpperCase();
+  const projectTypeValue =
+    targetedValue("projectType") || zone(0.785, 1, 0.285, 0.41);
   const projectType = projectTypes.find((type) =>
     normalizeHeading(projectTypeValue).includes(normalizeHeading(type)),
   );
   const customerDueDate = normalizeUploadedDate(
-    zone(0.785, 1, 0.665, 0.77),
+    targetedValue("customerDueDate") || zone(0.785, 1, 0.665, 0.77),
   );
   const pcbTurnTime =
+    targetedValue("fabricationTurnDays").match(/\d+/)?.[0] ??
     text.match(/\bPCB\s*Turntime[\s\S]{0,120}?(\d+)\s*Days?\b/i)?.[1] ??
     zone(0.785, 0.895, 0.905, 0.985).match(/\b\d+\b/)?.[0] ??
     "";
-  const assemblyTurnTime = zone(0.895, 1, 0.905, 0.985).match(/\b\d+\b/)?.[0] ?? "";
+  const assemblyTurnTime =
+    targetedValue("assemblyTurnDays").match(/\d+/)?.[0] ??
+    zone(0.895, 1, 0.905, 0.985).match(/\b\d+\b/)?.[0] ??
+    "";
+  const divisionValue = targetedValue("division") || text;
+  const poNumber = (
+    targetedValue("poNumber") || cleanImportedCell(zone(0, 0.115, 0.665, 0.73))
+  ).replace(/(?<=[A-Za-z])[._](?=\d)/g, "-");
   return {
-    division: /\baerospace\b/i.test(text)
+    division: /\baerospace\b/i.test(divisionValue)
       ? "Aerospace"
-      : /\bcommercial\b/i.test(text)
+      : /\bcommercial\b/i.test(divisionValue)
         ? "Commercial"
         : undefined,
-    customer: cleanImportedCell(zone(0.1, 0.325, 0.325, 0.39)),
+    customer: targetedValue("customer") || cleanImportedCell(zone(0.1, 0.325, 0.325, 0.39)),
     jobNumber,
-    ksid: cleanImportedKsid(zone(0, 0.105, 0.325, 0.39)),
+    ksid: cleanImportedKsid(targetedValue("ksid") || zone(0, 0.105, 0.325, 0.39)),
     pnName: projectName,
     pn: projectPartNumber,
     rev,
-    quantity: zone(0, 0.105, 0.43, 0.52).match(/\b\d+\b/)?.[0] ?? "",
+    quantity:
+      targetedValue("quantity").match(/\d+/)?.[0] ??
+      zone(0, 0.105, 0.43, 0.52).match(/\b\d+\b/)?.[0] ??
+      "",
     projectType: projectType ?? "",
-    contact: cleanImportedCell(zone(0.325, 0.55, 0.325, 0.39)),
+    contact: targetedValue("contact") || cleanImportedCell(zone(0.325, 0.55, 0.325, 0.39)),
     customerDueDate,
-    poNumber: cleanImportedCell(zone(0, 0.115, 0.665, 0.73)),
-    quoteNumber: cleanImportedCell(zone(0.115, 0.17, 0.665, 0.73)),
+    poNumber,
+    quoteNumber:
+      targetedValue("quoteNumber").match(/\d+/)?.[0] ??
+      cleanImportedCell(zone(0.115, 0.17, 0.665, 0.73)),
     fabricationTurnDays: pcbTurnTime,
     assemblyTurnDays: assemblyTurnTime,
   };
@@ -8057,6 +7968,9 @@ async function recognizeScreenshotData(
 
   let image: File | HTMLCanvasElement = file;
   const greenBands: Array<{ top: number; bottom: number }> = [];
+  const bookingZoneCanvases: Partial<
+    Record<BookingOcrZone, HTMLCanvasElement>
+  > = {};
   if (typeof createImageBitmap === "function") {
     try {
       const bitmap = await createImageBitmap(file);
@@ -8069,6 +7983,92 @@ async function recognizeScreenshotData(
         context.imageSmoothingEnabled = true;
         context.imageSmoothingQuality = "high";
         context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bookingOcrZoneDefinitions.forEach((definition) => {
+          const sourceX = Math.round(canvas.width * definition.left);
+          const sourceY = Math.round(canvas.height * definition.top);
+          const sourceWidth = Math.max(
+            1,
+            Math.round(canvas.width * (definition.right - definition.left)),
+          );
+          const sourceHeight = Math.max(
+            1,
+            Math.round(canvas.height * (definition.bottom - definition.top)),
+          );
+          const magnification = 2.5;
+          const padding = 24;
+          const crop = document.createElement("canvas");
+          crop.width = Math.round(sourceWidth * magnification) + padding * 2;
+          crop.height = Math.round(sourceHeight * magnification) + padding * 2;
+          const cropContext = crop.getContext("2d");
+          if (!cropContext) return;
+          cropContext.fillStyle = "#fff";
+          cropContext.fillRect(0, 0, crop.width, crop.height);
+          cropContext.imageSmoothingEnabled = true;
+          cropContext.imageSmoothingQuality = "high";
+          cropContext.drawImage(
+            canvas,
+            sourceX,
+            sourceY,
+            sourceWidth,
+            sourceHeight,
+            padding,
+            padding,
+            Math.round(sourceWidth * magnification),
+            Math.round(sourceHeight * magnification),
+          );
+          const cropData = cropContext.getImageData(
+            padding,
+            padding,
+            crop.width - padding * 2,
+            crop.height - padding * 2,
+          );
+          const histogram = new Array<number>(256).fill(0);
+          let luminanceTotal = 0;
+          for (let index = 0; index < cropData.data.length; index += 4) {
+            const luminance = Math.max(
+              0,
+              Math.min(
+                255,
+                Math.round(
+                  cropData.data[index] * 0.2126 +
+                    cropData.data[index + 1] * 0.7152 +
+                    cropData.data[index + 2] * 0.0722,
+                ),
+              ),
+            );
+            histogram[luminance] += 1;
+            luminanceTotal += luminance;
+          }
+          const pixelCount = Math.max(1, cropData.data.length / 4);
+          const percentile = (ratio: number) => {
+            const target = pixelCount * ratio;
+            let total = 0;
+            for (let value = 0; value < histogram.length; value += 1) {
+              total += histogram[value];
+              if (total >= target) return value;
+            }
+            return 255;
+          };
+          const low = percentile(0.01);
+          const high = Math.max(low + 1, percentile(0.99));
+          const invert = luminanceTotal / pixelCount < 105;
+          for (let index = 0; index < cropData.data.length; index += 4) {
+            const luminance =
+              cropData.data[index] * 0.2126 +
+              cropData.data[index + 1] * 0.7152 +
+              cropData.data[index + 2] * 0.0722;
+            const stretched = Math.max(
+              0,
+              Math.min(255, Math.round(((luminance - low) * 255) / (high - low))),
+            );
+            const grayscale = invert ? 255 - stretched : stretched;
+            cropData.data[index] = grayscale;
+            cropData.data[index + 1] = grayscale;
+            cropData.data[index + 2] = grayscale;
+          }
+          cropContext.putImageData(cropData, padding, padding);
+          bookingZoneCanvases[definition.field] = crop;
+        });
         const imageData = context.getImageData(
           0,
           0,
@@ -8184,12 +8184,38 @@ async function recognizeScreenshotData(
       sparseText = sparseResult.data.text;
       sparseTsv = sparseResult.data.tsv ?? "";
     }
+    const bookingZones: BookingOcrZones = {};
+    const bookingSignals = normalizeHeading(
+      `${result.data.text}\n${sparseText}`,
+    );
+    if (
+      bookingZoneCanvases.jobMatchId &&
+      (bookingSignals.includes("jobmatchid") ||
+        bookingSignals.includes("customerduedatefinal") ||
+        bookingSignals.includes("pcbturntime"))
+    ) {
+      for (const definition of bookingOcrZoneDefinitions) {
+        const crop = bookingZoneCanvases[definition.field];
+        if (!crop) continue;
+        await worker.setParameters({
+          tessedit_pageseg_mode:
+            tesseract.PSM.SINGLE_LINE as import("tesseract.js").PSM,
+          tessedit_char_whitelist: definition.whitelist ?? "",
+          preserve_interword_spaces: "1",
+        });
+        const zoneResult = await worker.recognize(crop, {}, { text: true });
+        bookingZones[definition.field] = zoneResult.data.text
+          .replace(/\s+/g, " ")
+          .trim();
+      }
+    }
     return {
       text: result.data.text,
       tsv: result.data.tsv ?? "",
       sparseText,
       sparseTsv,
       greenBands,
+      bookingZones,
     };
   } finally {
     await worker.terminate();
@@ -9746,8 +9772,9 @@ function NewJobModal({
   async function importProject(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
+    const isScreenshot = file.type.startsWith("image/");
     setScanState(
-      file.type.startsWith("image/")
+      isScreenshot
         ? "Scanning screenshot on this device…"
         : "Reading spreadsheet…",
     );
@@ -9759,13 +9786,14 @@ function NewJobModal({
         faiReport?: boolean;
         otherProcess?: boolean;
       } = {};
-      if (file.type.startsWith("image/")) {
+      if (isScreenshot) {
         const result = await recognizeScreenshotData(file, undefined, true);
         const text = result.text;
         const sparseText = result.sparseText || "";
         const bookingScreen = parseKryptonBookingScreenshot(
           result.sparseTsv || result.tsv,
           `${text}\n${sparseText}`,
+          result.bookingZones,
         );
         const tableRow =
           parseLegacyRowsFromTsv(result.tsv)[0]?.fields ??
@@ -9914,7 +9942,12 @@ function NewJobModal({
         parsed = projectDraftFromRecord(rows[0] ?? {});
       }
       applyParsedFields(parsed);
-      setScanState("Upload read. Complete every field marked in red.");
+      const populatedCount = Object.values(parsed).filter(
+        (value) => value !== undefined && String(value).trim(),
+      ).length;
+      setScanState(
+        `${isScreenshot ? "Screenshot" : "Upload"} read and ${populatedCount} field${populatedCount === 1 ? "" : "s"} auto-filled. Review every value, then create the job.`,
+      );
     } catch {
       setScanState(
         "The upload could not be read. You can complete the red fields manually.",
@@ -12169,6 +12202,15 @@ function JobDrawer({
             )}
           </div>
           <div className="drawer-header-actions">
+            <button
+              className="button small secondary"
+              onClick={() =>
+                void openProjectConfirmationInOutlook(familyJobs, notify)
+              }
+            >
+              <Mail size={15} />
+              Open email draft
+            </button>
             <button
               className={`button small ${editingDetails ? "primary" : "secondary"}`}
               onClick={() => setEditingDetails((current) => !current)}

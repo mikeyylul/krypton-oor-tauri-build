@@ -4,7 +4,10 @@ use std::{
     fs,
     path::PathBuf,
     process::Command,
+    time::{SystemTime, UNIX_EPOCH},
 };
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use tauri::{
     utils::config::WebviewUrl,
@@ -313,58 +316,108 @@ fn open_outlook_draft(
     cc: String,
     bcc: String,
 ) -> Result<String, String> {
-    let subject_base64 = STANDARD.encode(subject.as_bytes());
-    let body_base64 = STANDARD.encode(html_body.as_bytes());
-    let cc_base64 = STANDARD.encode(cc.as_bytes());
-    let bcc_base64 = STANDARD.encode(bcc.as_bytes());
-    let script = format!(
-        "$ErrorActionPreference = 'Stop'; \
-         $subject = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{subject_base64}')); \
-         $body = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{body_base64}')); \
-         $cc = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{cc_base64}')); \
-         $bcc = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{bcc_base64}')); \
-         try {{ \
-             $outlook = New-Object -ComObject Outlook.Application; \
-             $mail = $outlook.CreateItem(0); \
-             $mail.Display(); \
-             $signature = $mail.HTMLBody; \
-             $mail.Subject = $subject; \
-             $mail.CC = $cc; \
-             $mail.BCC = $bcc; \
-             $mail.HTMLBody = $body + $signature; \
-             $mail.Save(); \
-             [Console]::Out.Write('opened') \
-         }} catch {{ \
-             [Console]::Error.Write($_.Exception.Message); \
-             exit 1 \
-         }}"
-    );
-    let output = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-STA",
-            "-WindowStyle",
-            "Hidden",
-            "-Command",
-            &script,
-        ])
-        .output()
-        .map_err(|error| {
-            format!(
-                "The job was created, but Windows could not start Outlook: {error}"
-            )
-        })?;
+    // VBScript uses Outlook's late-bound IDispatch interface. This avoids the
+    // Microsoft.Office.Interop.Outlook.ApplicationClass cast that fails on
+    // some Classic Outlook installations with TYPE_E_ELEMENTNOTFOUND.
+    const SCRIPT: &str = r#"Option Explicit
+On Error Resume Next
+
+Function ReadUtf8(path)
+  Dim stream
+  Set stream = CreateObject("ADODB.Stream")
+  stream.Type = 2
+  stream.Charset = "utf-8"
+  stream.Open
+  stream.LoadFromFile path
+  ReadUtf8 = stream.ReadText
+  stream.Close
+  Set stream = Nothing
+End Function
+
+Dim payload, outlook, mail, signature, inspector
+payload = WScript.Arguments(0)
+
+Err.Clear
+Set outlook = GetObject(, "Outlook.Application")
+If Err.Number <> 0 Then
+  Err.Clear
+  Set outlook = CreateObject("Outlook.Application")
+End If
+If Err.Number <> 0 Or outlook Is Nothing Then
+  WScript.StdErr.Write "Classic Outlook could not be started: " & Err.Description
+  WScript.Quit 1
+End If
+
+Err.Clear
+Set mail = outlook.CreateItem(0)
+If Err.Number <> 0 Or mail Is Nothing Then
+  WScript.StdErr.Write "Classic Outlook could not create a mail draft: " & Err.Description
+  WScript.Quit 1
+End If
+
+mail.Display
+WScript.Sleep 600
+signature = mail.HTMLBody
+mail.Subject = ReadUtf8(payload & "\subject.txt")
+mail.CC = ReadUtf8(payload & "\cc.txt")
+mail.BCC = ReadUtf8(payload & "\bcc.txt")
+mail.HTMLBody = ReadUtf8(payload & "\body.html") & signature
+mail.Save
+Set inspector = mail.GetInspector
+inspector.Activate
+If Err.Number <> 0 Then
+  WScript.StdErr.Write "Classic Outlook opened but the draft could not be completed: " & Err.Description
+  WScript.Quit 1
+End If
+WScript.StdOut.Write "opened"
+"#;
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let payload_dir = std::env::temp_dir().join(format!(
+        "krypton-oor-outlook-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&payload_dir).map_err(|error| {
+        format!("The job was created, but the Outlook draft data could not be prepared: {error}")
+    })?;
+    let write_result = (|| -> Result<(), std::io::Error> {
+        fs::write(payload_dir.join("subject.txt"), subject.as_bytes())?;
+        fs::write(payload_dir.join("body.html"), html_body.as_bytes())?;
+        fs::write(payload_dir.join("cc.txt"), cc.as_bytes())?;
+        fs::write(payload_dir.join("bcc.txt"), bcc.as_bytes())?;
+        fs::write(payload_dir.join("open-draft.vbs"), SCRIPT.as_bytes())?;
+        Ok(())
+    })();
+    if let Err(error) = write_result {
+        let _ = fs::remove_dir_all(&payload_dir);
+        return Err(format!(
+            "The job was created, but the Outlook draft data could not be prepared: {error}"
+        ));
+    }
+    let script_path = payload_dir.join("open-draft.vbs");
+    let mut command = Command::new("cscript.exe");
+    command.arg("//nologo").arg(&script_path).arg(&payload_dir);
+    #[cfg(windows)]
+    command.creation_flags(0x08000000);
+    let output = command.output().map_err(|error| {
+        let _ = fs::remove_dir_all(&payload_dir);
+        format!("The job was created, but Windows could not start Classic Outlook: {error}")
+    })?;
+    let _ = fs::remove_dir_all(&payload_dir);
     if !output.status.success() {
         let details = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if details.is_empty() {
-            "The job was created, but Outlook could not open the project confirmation draft. Confirm that desktop Outlook is installed and signed in.".to_string()
+            "The job was created, but Classic Outlook could not open the project confirmation draft. Confirm that Classic Outlook is installed, running, and signed in.".to_string()
         } else {
             format!(
-                "The job was created, but Outlook could not open the project confirmation draft: {details}"
+                "The job was created, but Classic Outlook could not open the project confirmation draft: {details}"
             )
         });
     }
-    Ok("Outlook project confirmation draft opened.".to_string())
+    Ok("Classic Outlook project confirmation draft opened.".to_string())
 }
 
 #[tauri::command]

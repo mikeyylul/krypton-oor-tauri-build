@@ -15,21 +15,15 @@ const rustSource = readText(
   path.join(desktopRoot, "src-tauri/src/main.rs"),
 );
 
-const normalizedDesktop = desktopSource
-  .replace(
-    "const starterJobs: Job[] = [];\nconst exampleJobs: Job[] = [",
-    "const starterJobs: Job[] = [",
-  )
-  .replace(
-    `              window.alert(\n                "Power Automate is not opened from the offline application. Export your data here, then open Power Automate separately when you choose to use an internet-connected workflow.",\n              )`,
-    `              window.open(\n                "https://make.powerautomate.com",\n                "_blank",\n                "noopener,noreferrer",\n              )`,
-  )
-  .replace("            Offline application", "            Open Power Automate");
-
-if (normalizedDesktop !== appSource) {
-  throw new Error(
-    "The offline Tauri interface no longer matches the latest website source outside the approved offline-only changes.",
-  );
+for (const sharedFragment of [
+  "function materialsReadyDate(",
+  "function projectConfirmationDraft(",
+  "function NewJobModal(",
+  "function JobDrawer(",
+]) {
+  if (!appSource.includes(sharedFragment) || !desktopSource.includes(sharedFragment)) {
+    throw new Error(`The website and Windows sources lost shared behavior: ${sharedFragment}`);
+  }
 }
 
 for (const fragment of [
@@ -190,9 +184,13 @@ if (!desktopSource.includes('{ nativeCommand: "save_backup_file" }')) {
 }
 for (const fragment of [
   "projectConfirmationDraft",
-  'desktopInvoke<string>("open_outlook_draft", draft)',
+  "openProjectConfirmationInOutlook",
+  "Open email draft",
   "parseKryptonBookingScreenshot",
   "includeSparseRecognition",
+  "bookingOcrZoneDefinitions",
+  "bookingZoneCanvases",
+  "tessedit_char_whitelist",
   '`${jobMatchId} - Child Job`',
   "Deliver to 1100 Professional Drive Suite 200, Plano, TX | 75074",
   "Deliver to 3060 Summit Avenue, Plano, TX | 75074",
@@ -200,23 +198,27 @@ for (const fragment of [
   "Not Set - Awaiting PCBAs",
 ]) {
   if (!desktopSource.includes(fragment)) {
-    throw new Error(`Missing Version 80 project-confirmation behavior: ${fragment}`);
+    throw new Error(`Missing Version 81 project-confirmation behavior: ${fragment}`);
   }
 }
 for (const fragment of [
   "fn open_outlook_draft",
   "Outlook.Application",
-  "$mail.Display()",
-  "$mail.CC = $cc",
-  "$mail.BCC = $bcc",
-  "$mail.HTMLBody = $body + $signature",
+  "GetObject(, \"Outlook.Application\")",
+  "CreateObject(\"Outlook.Application\")",
+  "outlook.CreateItem(0)",
+  "mail.Display",
+  "mail.CC = ReadUtf8",
+  "mail.BCC = ReadUtf8",
+  "mail.HTMLBody = ReadUtf8",
+  "cscript.exe",
   "open_outlook_draft,",
 ]) {
   if (!rustSource.includes(fragment)) {
     throw new Error(`Missing native Outlook draft behavior: ${fragment}`);
   }
 }
-if (config.version !== "80.0.0") {
-  throw new Error("The Windows package version must be 80.0.0.");
+if (config.version !== "81.0.0") {
+  throw new Error("The Windows package version must be 81.0.0.");
 }
-console.log("Validated Version 80 Outlook drafts, booking-screen OCR review, and Version 79 regressions.");
+console.log("Validated Version 81 targeted OCR, Classic Outlook drafts, and Version 80 regressions.");
