@@ -188,4 +188,35 @@ if (!desktopSource.includes('options.nativeCommand ?? "save_export_file"')) {
 if (!desktopSource.includes('{ nativeCommand: "save_backup_file" }')) {
   throw new Error("Complete Backup must save directly to the Windows Downloads folder");
 }
-console.log("Validated Version 79 direct-to-Downloads backup, exact-path feedback, and Version 78 source parity.");
+for (const fragment of [
+  "projectConfirmationDraft",
+  'desktopInvoke<string>("open_outlook_draft", draft)',
+  "parseKryptonBookingScreenshot",
+  "includeSparseRecognition",
+  '`${jobMatchId} - Child Job`',
+  "Deliver to 1100 Professional Drive Suite 200, Plano, TX | 75074",
+  "Deliver to 3060 Summit Avenue, Plano, TX | 75074",
+  "Kitting-grp@krypton-solutions.com",
+  "Not Set - Awaiting PCBAs",
+]) {
+  if (!desktopSource.includes(fragment)) {
+    throw new Error(`Missing Version 80 project-confirmation behavior: ${fragment}`);
+  }
+}
+for (const fragment of [
+  "fn open_outlook_draft",
+  "Outlook.Application",
+  "$mail.Display()",
+  "$mail.CC = $cc",
+  "$mail.BCC = $bcc",
+  "$mail.HTMLBody = $body + $signature",
+  "open_outlook_draft,",
+]) {
+  if (!rustSource.includes(fragment)) {
+    throw new Error(`Missing native Outlook draft behavior: ${fragment}`);
+  }
+}
+if (config.version !== "80.0.0") {
+  throw new Error("The Windows package version must be 80.0.0.");
+}
+console.log("Validated Version 80 Outlook drafts, booking-screen OCR review, and Version 79 regressions.");

@@ -579,6 +579,200 @@ function desktopInvoke<T>(
   if (!bridge?.invoke) return null;
   return bridge.invoke<T>(command, args);
 }
+
+const commercialProjectCc = [
+  "David.Doan@krypton-solutions.com",
+  "Jovanny.Dominguez@krypton-solutions.com",
+  "Sweta.Chovatiya@krypton-solutions.com",
+  "chirag@krypton-solutions.com",
+  "JDhugga@krypton-solutions.com",
+  "KSENG@krypton-solutions.com",
+  "nchheng@krypton-solutions.com",
+  "fabrication@krypton-solutions.com",
+];
+const aerospaceProjectCc = [
+  "David.Doan@krypton-solutions.com",
+  "Jovanny.Dominguez@krypton-solutions.com",
+  "kseng_ITAR@krypton-solutions.com",
+  "chirag@krypton-solutions.com",
+  "cody@krypton-solutions.com",
+  "Andrew.Vavrinak@krypton-solutions.com",
+  "James.Boyd@krypton-solutions.com",
+  "nchheng@krypton-solutions.com",
+  "ITARCam@krypton-solutions.com",
+];
+const projectConfirmationBcc = [
+  "Kitting-grp@krypton-solutions.com",
+  "purchasing@krypton-solutions.com",
+];
+
+function escapeEmailHtml(value: unknown) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function confirmationDateLabel(value: string) {
+  if (!value) return "Not Set";
+  const [year, month, day] = value.split("-");
+  return year && month && day ? `${month}/${day}/${year}` : value;
+}
+
+function projectConfirmationTurnTimes(jobs: Job[]) {
+  const family = jobs.length > 1;
+  const lines: string[] = [];
+  const add = (line: string) => {
+    if (line && !lines.includes(line)) lines.push(line);
+  };
+  const suffixFor = (job: Job) =>
+    family
+      ? ` (${jobBuildLevel(job)} ${job.pn || job.pnName || job.jobNumber})`
+      : "";
+
+  jobs.forEach((job) => {
+    const level = jobBuildLevel(job);
+    const suffix = suffixFor(job);
+    if (level === "PCBA" && job.fabricationTurnDays > 0) {
+      add(
+        `PCB Fabrication Turn Time${suffix} = ${job.fabricationTurnDays} Business Day${
+          job.fabricationTurnDays === 1 ? "" : "s"
+        }`,
+      );
+    }
+    if (job.assemblyTurnDays > 0) {
+      const label = level === "PCBA" ? "PCB Assembly" : `${level} Assembly`;
+      add(
+        `${label} Turn Time${suffix} = ${job.assemblyTurnDays} Business Day${
+          job.assemblyTurnDays === 1 ? "" : "s"
+        }`,
+      );
+    }
+    orderedSpecialProcesses(job).forEach((process) => {
+      const names =
+        process === "Polymerics" && job.polymericsOptions.length
+          ? job.polymericsOptions
+          : [specialProcessLabel(job, process)];
+      const days = specialProcessDays(job, process);
+      names.forEach((name) =>
+        add(
+          days > 0
+            ? `${name} Turn Time${suffix} = ${days} Business Day${days === 1 ? "" : "s"}`
+            : `${name}${suffix}`,
+        ),
+      );
+    });
+  });
+  return lines;
+}
+
+function projectConfirmationDraft(jobs: Job[]) {
+  const rank: Record<BuildLevel, number> = { LRU: 0, CCA: 1, PCBA: 2 };
+  const orderedJobs = [...jobs].sort(
+    (left, right) =>
+      rank[jobBuildLevel(left)] - rank[jobBuildLevel(right)],
+  );
+  const subjectJob = orderedJobs[0];
+  const projectTypeJob =
+    jobs.find((job) => job.projectType === "UPGRADE") ??
+    jobs.find((job) => job.projectType === "RMA");
+  const highestLevel = jobBuildLevel(subjectJob);
+  const confirmationLabel =
+    projectTypeJob?.projectType === "UPGRADE"
+      ? "UPGRADE Project Confirmation"
+      : projectTypeJob?.projectType === "RMA"
+        ? "RMA Project Confirmation"
+        : highestLevel === "LRU"
+          ? "LRU Project Confirmation"
+          : highestLevel === "CCA"
+            ? "CCA Project Confirmation"
+            : "Project Confirmation";
+  const projectIdentity =
+    highestLevel === "PCBA"
+      ? `${subjectJob.pn || subjectJob.pnName}${subjectJob.rev ? `/Rev ${subjectJob.rev}` : ""}`
+      : subjectJob.pnName || subjectJob.pn;
+  const subject = `${confirmationLabel} - PO ${subjectJob.poNumber} - Quote ${subjectJob.quoteNumber} - ${projectIdentity} - Job ${subjectJob.jobNumber} - KSID ${subjectJob.ksid}`;
+  const division = subjectJob.division;
+  const address =
+    division === "Commercial"
+      ? "Deliver to 1100 Professional Drive Suite 200, Plano, TX | 75074"
+      : "Deliver to 3060 Summit Avenue, Plano, TX | 75074";
+  const rowColors: Record<BuildLevel, string> = {
+    LRU: "#e4dfec",
+    CCA: "#fce4d6",
+    PCBA: "#ffffff",
+  };
+  const tableRows = orderedJobs
+    .map((job) => {
+      const level = jobBuildLevel(job);
+      const dockDate = jobKryptonDockDate(job);
+      const dockLabel =
+        dockDate
+          ? confirmationDateLabel(dockDate)
+          : level === "PCBA"
+            ? "Not Set"
+            : "Not Set - Awaiting PCBAs";
+      return `<tr style="background:${rowColors[level]};">
+        <td style="${emailCellStyle}">${escapeEmailHtml(job.jobNumber)}</td>
+        <td style="${emailCellStyle}">${escapeEmailHtml(job.ksid)}</td>
+        <td style="${emailCellStyle}">${escapeEmailHtml(job.pnName)}</td>
+        <td style="${emailCellStyle}">${escapeEmailHtml(job.pn)}</td>
+        <td style="${emailCellStyle}">${escapeEmailHtml(job.rev)}</td>
+        <td style="${emailCellStyle}">${escapeEmailHtml(job.quantity)}</td>
+        <td style="${emailCellStyle}">${level}</td>
+        <td style="${emailCellStyle}">${escapeEmailHtml(dockLabel)}</td>
+      </tr>`;
+    })
+    .join("");
+  const turnTimeItems = projectConfirmationTurnTimes(orderedJobs)
+    .map((line) => `<li>${escapeEmailHtml(line)}</li>`)
+    .join("");
+  const htmlBody = `<div style="font-family:Aptos,Calibri,Arial,sans-serif;font-size:11pt;color:#000;">
+    <p>Thank you for the PO in support of Quote ${escapeEmailHtml(subjectJob.quoteNumber)}.</p>
+    <p>This order has been reviewed and entered into our system; details are provided below:</p>
+    <table style="border-collapse:collapse;border:1px solid #808080;" cellpadding="0" cellspacing="0">
+      <thead><tr style="background:#4472c4;color:#fff;font-weight:bold;">
+        ${["Job #", "KSID #", "PN Name", "PN", "Rev", "QTY", "Level/Type", "Krypton Dock Date"]
+          .map((heading) => `<th style="${emailHeaderStyle}">${heading}</th>`)
+          .join("")}
+      </tr></thead>
+      <tbody>${tableRows}</tbody>
+    </table>
+    <p><strong>Notes:</strong></p>
+    <ul>
+      <li>Scheduled ship date is tentative and subject to change based on the following:
+        <ul>
+          <li>Dock date for PCBs and/or parts if <strong>ordered</strong> by Krypton</li>
+          <li>Dock date for PCBs and/or parts if <strong>provided</strong> to Krypton
+            <ul><li><em>${escapeEmailHtml(address)}</em></li></ul>
+          </li>
+          <li>3rd Party testing and/or evaluation, including special processes, could affect the turn time</li>
+          <li>Long lead parts and materials could affect the turn time. To assist with component sourcing and status, Krypton can provide a shortage report for review
+            <ul><li>Please allow for 1-2 Business Days for Krypton to procure a Shortage List with dock dates of Materials at Risk</li></ul>
+          </li>
+          <li>New and/or requested EQ and ECOs, if any, could affect the turn time</li>
+          <li>Turn times are based on business days (Monday - Friday) not calendar days${
+            turnTimeItems ? `<ul>${turnTimeItems}</ul>` : ""
+          }</li>
+        </ul>
+      </li>
+    </ul>
+    <p>Thank you again for the order and we appreciate your business. If you have any questions, please let me know.</p>
+  </div>`;
+  return {
+    subject,
+    htmlBody,
+    cc: (division === "Commercial" ? commercialProjectCc : aerospaceProjectCc).join(";"),
+    bcc: projectConfirmationBcc.join(";"),
+  };
+}
+
+const emailCellStyle =
+  "border:1px solid #808080;padding:6px 8px;vertical-align:top;white-space:nowrap;";
+const emailHeaderStyle =
+  "border:1px solid #808080;padding:6px 8px;text-align:left;white-space:nowrap;";
 const assemblyRecipesStorageKey = "krypton-oor-assembly-recipes-v1";
 const customerOrganizationStorageKey =
   "krypton-oor-customer-organization-folders-v1";
@@ -2540,6 +2734,19 @@ export default function Home() {
         ? `Job #${job.jobNumber} created in ${job.customer}.`
         : `${createdJobs.length} linked PCBA, CCA, and LRU jobs created as one Project Family.`,
     );
+    const draft = projectConfirmationDraft(createdJobs);
+    const outlookRequest = desktopInvoke<string>("open_outlook_draft", draft);
+    if (outlookRequest) {
+      void outlookRequest
+        .then(() => notify("Outlook project confirmation draft opened."))
+        .catch((error) =>
+          notify(
+            typeof error === "string"
+              ? error
+              : "The job was created, but Outlook could not open the project confirmation draft.",
+          ),
+        );
+    }
   }
 
   async function createRfqFolder(division: Division) {
@@ -3240,7 +3447,7 @@ export default function Home() {
           <div>
             <p className="eyebrow">Krypton Solutions OOR</p>
             <h1>{title}</h1>
-            <p className="date-line">Version 79 · {dateLabel(chicagoDateKey())}</p>
+            <p className="date-line">Version 80 · {dateLabel(chicagoDateKey())}</p>
           </div>
           <div className="topbar-actions">
             {(activeView === "commercial" || activeView === "aerospace") && (
@@ -7232,6 +7439,110 @@ function wordsFromTsv(tsv: string) {
     .filter((word): word is OcrWord => Boolean(word));
 }
 
+function ocrPageSize(tsv: string) {
+  const page = tsv
+    .split(/\r?\n/)
+    .slice(1)
+    .map((line) => line.split("\t"))
+    .find((cells) => cells[0] === "1");
+  return {
+    width: Number(page?.[8]) || 0,
+    height: Number(page?.[9]) || 0,
+  };
+}
+
+function parseKryptonBookingScreenshot(
+  tsv: string,
+  text: string,
+): Partial<JobDraft> & { division?: Division } {
+  const words = wordsFromTsv(tsv);
+  const page = ocrPageSize(tsv);
+  if (!page.width || !page.height || page.width / page.height < 2.4) return {};
+  const normalizedText = normalizeHeading(text);
+  if (
+    !normalizedText.includes("pcbturntime") &&
+    !normalizedText.includes("customerduedatefinal") &&
+    !normalizedText.includes("jobmatchid")
+  ) {
+    return {};
+  }
+  const zone = (
+    left: number,
+    right: number,
+    top: number,
+    bottom: number,
+  ) =>
+    words
+      .filter((word) => {
+        const x = (word.left + word.width / 2) / page.width;
+        const y = (word.top + word.height / 2) / page.height;
+        return x >= left && x <= right && y >= top && y <= bottom;
+      })
+      .sort((a, b) => a.top - b.top || a.left - b.left)
+      .map((word) => word.text)
+      .join(" ")
+      .replace(/[|{}\[\]()]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const identifier = (value: string) => value.match(/\b\d{5,}\b/)?.[0] ?? "";
+  const jobMatchId =
+    identifier(zone(0.88, 1, 0, 0.09)) ||
+    text.match(/\bJob\s*Match\s*ID\s*[:#-]?\s*(\d{5,})\b/i)?.[1] ||
+    "";
+  const jobNumberId = identifier(zone(0, 0.105, 0.19, 0.285));
+  const jobNumber =
+    jobMatchId && jobNumberId && jobMatchId !== jobNumberId
+      ? `${jobMatchId} - Child Job`
+      : jobMatchId || jobNumberId;
+  const rawProjectName = cleanImportedCell(zone(0.325, 0.55, 0.43, 0.52));
+  const namePartMatch = rawProjectName.match(
+    /^(.+?)\s+Rev\s+([A-Z0-9.-]{1,8})\s*$/i,
+  );
+  const projectName = namePartMatch && plausiblePn(namePartMatch[1])
+    ? `${namePartMatch[1].toUpperCase()} Rev ${namePartMatch[2].toUpperCase()}`
+    : rawProjectName;
+  const projectPartNumber = namePartMatch && plausiblePn(namePartMatch[1])
+    ? namePartMatch[1]
+    : cleanImportedCell(zone(0.55, 0.715, 0.43, 0.52));
+  const rev = namePartMatch?.[2] ??
+    cleanImportedCell(zone(0.715, 0.78, 0.43, 0.52)).match(
+      /\b[A-Z0-9.-]{1,8}\b/i,
+    )?.[0] ?? "";
+  const projectTypeValue = zone(0.785, 1, 0.285, 0.41);
+  const projectType = projectTypes.find((type) =>
+    normalizeHeading(projectTypeValue).includes(normalizeHeading(type)),
+  );
+  const customerDueDate = normalizeUploadedDate(
+    zone(0.785, 1, 0.665, 0.77),
+  );
+  const pcbTurnTime =
+    text.match(/\bPCB\s*Turntime[\s\S]{0,120}?(\d+)\s*Days?\b/i)?.[1] ??
+    zone(0.785, 0.895, 0.905, 0.985).match(/\b\d+\b/)?.[0] ??
+    "";
+  const assemblyTurnTime = zone(0.895, 1, 0.905, 0.985).match(/\b\d+\b/)?.[0] ?? "";
+  return {
+    division: /\baerospace\b/i.test(text)
+      ? "Aerospace"
+      : /\bcommercial\b/i.test(text)
+        ? "Commercial"
+        : undefined,
+    customer: cleanImportedCell(zone(0.1, 0.325, 0.325, 0.39)),
+    jobNumber,
+    ksid: cleanImportedKsid(zone(0, 0.105, 0.325, 0.39)),
+    pnName: projectName,
+    pn: projectPartNumber,
+    rev,
+    quantity: zone(0, 0.105, 0.43, 0.52).match(/\b\d+\b/)?.[0] ?? "",
+    projectType: projectType ?? "",
+    contact: cleanImportedCell(zone(0.325, 0.55, 0.325, 0.39)),
+    customerDueDate,
+    poNumber: cleanImportedCell(zone(0, 0.115, 0.665, 0.73)),
+    quoteNumber: cleanImportedCell(zone(0.115, 0.17, 0.665, 0.73)),
+    fabricationTurnDays: pcbTurnTime,
+    assemblyTurnDays: assemblyTurnTime,
+  };
+}
+
 function parseLegacyRowsFromTsv(tsv: string) {
   const words = wordsFromTsv(tsv);
   const ksidHeader = words.find(
@@ -7721,6 +8032,7 @@ function parseProjectOcrTable(text: string): Partial<JobDraft> {
 async function recognizeScreenshotData(
   file: File,
   pageSegmentationMode?: import("tesseract.js").PSM | string,
+  includeSparseRecognition = false,
 ) {
   const tesseract = (
     await import("tesseract.js/dist/tesseract.esm.min.js")
@@ -7768,6 +8080,7 @@ async function recognizeScreenshotData(
           (_, y) => {
             let colored = 0;
             let green = 0;
+            let dark = 0;
             let sampled = 0;
             const step = Math.max(1, Math.floor(canvas.width / 180));
             for (let x = 0; x < canvas.width; x += step) {
@@ -7777,7 +8090,10 @@ async function recognizeScreenshotData(
               const blue = imageData.data[offset + 2];
               const maximum = Math.max(red, channelGreen, blue);
               const minimum = Math.min(red, channelGreen, blue);
+              const luminance =
+                red * 0.2126 + channelGreen * 0.7152 + blue * 0.0722;
               if (maximum - minimum > 38 && maximum > 95) colored += 1;
+              if (luminance < 75) dark += 1;
               if (
                 channelGreen > 105 &&
                 channelGreen > red * 1.35 &&
@@ -7790,6 +8106,7 @@ async function recognizeScreenshotData(
             return {
               colored: colored / Math.max(1, sampled) > 0.16,
               green: green / Math.max(1, sampled) > 0.16,
+              dark: dark / Math.max(1, sampled) > 0.12,
             };
           },
         );
@@ -7816,17 +8133,22 @@ async function recognizeScreenshotData(
             const luminance =
               red * 0.2126 + channelGreen * 0.7152 + blue * 0.0722;
             const inColoredRow = coloredRows[y]?.colored;
+            const inDarkRow = coloredRows[y]?.dark;
             const isColoredBackground =
               maximum - minimum > 38 && maximum > 95;
             const isWhiteText =
               inColoredRow && minimum > 215 && maximum - minimum < 25;
-            const highContrast = isWhiteText
-              ? 0
-              : isColoredBackground
-                ? 255
-                : luminance >= 170
+            const highContrast = inDarkRow
+              ? luminance >= 145
+                ? 0
+                : 255
+              : isWhiteText
+                ? 0
+                : isColoredBackground
                   ? 255
-                  : 0;
+                  : luminance >= 170
+                    ? 255
+                    : 0;
             imageData.data[index] = highContrast;
             imageData.data[index + 1] = highContrast;
             imageData.data[index + 2] = highContrast;
@@ -7847,9 +8169,26 @@ async function recognizeScreenshotData(
       {},
       { text: true, tsv: true },
     );
+    let sparseText = "";
+    let sparseTsv = "";
+    if (includeSparseRecognition) {
+      await worker.setParameters({
+        tessedit_pageseg_mode:
+          tesseract.PSM.SPARSE_TEXT as import("tesseract.js").PSM,
+      });
+      const sparseResult = await worker.recognize(
+        image,
+        {},
+        { text: true, tsv: true },
+      );
+      sparseText = sparseResult.data.text;
+      sparseTsv = sparseResult.data.tsv ?? "";
+    }
     return {
       text: result.data.text,
       tsv: result.data.tsv ?? "",
+      sparseText,
+      sparseTsv,
       greenBands,
     };
   } finally {
@@ -9421,8 +9760,13 @@ function NewJobModal({
         otherProcess?: boolean;
       } = {};
       if (file.type.startsWith("image/")) {
-        const result = await recognizeScreenshotData(file);
+        const result = await recognizeScreenshotData(file, undefined, true);
         const text = result.text;
+        const sparseText = result.sparseText || "";
+        const bookingScreen = parseKryptonBookingScreenshot(
+          result.sparseTsv || result.tsv,
+          `${text}\n${sparseText}`,
+        );
         const tableRow =
           parseLegacyRowsFromTsv(result.tsv)[0]?.fields ??
           parseProjectOcrTable(text);
@@ -9435,7 +9779,7 @@ function NewJobModal({
           "Type",
         ]);
         const status = extractOcrValue(text, ["Status"]);
-        parsed = {
+        const genericParsed = {
           division: /aerospace/i.test(text)
             ? "Aerospace"
             : /commercial/i.test(text)
@@ -9549,6 +9893,14 @@ function NewJobModal({
               "Other Turn Time",
               "Others Turn Time",
             ]).match(/\d+/)?.[0] ?? "",
+        };
+        parsed = {
+          ...genericParsed,
+          ...Object.fromEntries(
+            Object.entries(bookingScreen).filter(
+              ([, value]) => value !== undefined && String(value).trim(),
+            ),
+          ),
         };
       } else {
         const workbook = XLSX.read(await file.arrayBuffer(), {

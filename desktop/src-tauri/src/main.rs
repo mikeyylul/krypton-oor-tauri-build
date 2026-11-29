@@ -307,6 +307,67 @@ fn save_backup_file(default_name: String, contents_base64: String) -> Result<Str
 }
 
 #[tauri::command]
+fn open_outlook_draft(
+    subject: String,
+    html_body: String,
+    cc: String,
+    bcc: String,
+) -> Result<String, String> {
+    let subject_base64 = STANDARD.encode(subject.as_bytes());
+    let body_base64 = STANDARD.encode(html_body.as_bytes());
+    let cc_base64 = STANDARD.encode(cc.as_bytes());
+    let bcc_base64 = STANDARD.encode(bcc.as_bytes());
+    let script = format!(
+        "$ErrorActionPreference = 'Stop'; \
+         $subject = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{subject_base64}')); \
+         $body = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{body_base64}')); \
+         $cc = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{cc_base64}')); \
+         $bcc = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{bcc_base64}')); \
+         try {{ \
+             $outlook = New-Object -ComObject Outlook.Application; \
+             $mail = $outlook.CreateItem(0); \
+             $mail.Display(); \
+             $signature = $mail.HTMLBody; \
+             $mail.Subject = $subject; \
+             $mail.CC = $cc; \
+             $mail.BCC = $bcc; \
+             $mail.HTMLBody = $body + $signature; \
+             $mail.Save(); \
+             [Console]::Out.Write('opened') \
+         }} catch {{ \
+             [Console]::Error.Write($_.Exception.Message); \
+             exit 1 \
+         }}"
+    );
+    let output = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-STA",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &script,
+        ])
+        .output()
+        .map_err(|error| {
+            format!(
+                "The job was created, but Windows could not start Outlook: {error}"
+            )
+        })?;
+    if !output.status.success() {
+        let details = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if details.is_empty() {
+            "The job was created, but Outlook could not open the project confirmation draft. Confirm that desktop Outlook is installed and signed in.".to_string()
+        } else {
+            format!(
+                "The job was created, but Outlook could not open the project confirmation draft: {details}"
+            )
+        });
+    }
+    Ok("Outlook project confirmation draft opened.".to_string())
+}
+
+#[tauri::command]
 fn finish_close(window: tauri::WebviewWindow) -> Result<(), String> {
     window.destroy().map_err(|error| error.to_string())
 }
@@ -318,6 +379,7 @@ fn main() {
             create_rfq_folder,
             save_export_file,
             save_backup_file,
+            open_outlook_draft,
             finish_close
         ])
         .setup(|app| {
