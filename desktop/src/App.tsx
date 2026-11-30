@@ -45,6 +45,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
+import { assembleBackupRecords, backupWorkbookRows } from "./backup";
 
 
 const pendingTextEdits = new Map<string, () => void>();
@@ -2584,7 +2585,6 @@ export default function Home() {
         ? `Job #${job.jobNumber} created in ${job.customer}.`
         : `${createdJobs.length} linked PCBA, CCA, and LRU jobs created as one Project Family.`,
     );
-    void openProjectConfirmationInOutlook(createdJobs, notify);
   }
 
   async function createRfqFolder(division: Division) {
@@ -2855,43 +2855,41 @@ export default function Home() {
     flushDeferredEdits();
     const workbook = XLSX.utils.book_new();
     const backupRows = [
-      {
-        "Record Type": "Backup Info",
-        "Record ID": "Krypton Solutions OOR",
-        Payload: JSON.stringify({
+      ...backupWorkbookRows(
+        "Backup Info",
+        "Krypton Solutions OOR",
+        {
           format: "krypton-solutions-oor-backup",
-          version: 1,
+          version: 2,
           exportedAt: new Date().toISOString(),
-        }),
-      },
-      ...jobs.map((job) => ({
-        "Record Type": "Job",
-        "Record ID": job.id,
-        Payload: JSON.stringify(job),
-      })),
-      ...assemblyRecipes.map((recipe) => ({
-        "Record Type": "Assembly Recipe",
-        "Record ID": recipe.id,
-        Payload: JSON.stringify(recipe),
-      })),
-      ...customerOrganizationFolders.map((folder) => ({
-        "Record Type": "Customer Organization Folder",
-        "Record ID": folder.id,
-        Payload: JSON.stringify(folder),
-      })),
-      {
-        "Record Type": "Weekly Actions",
-        "Record ID": weeklyActions.current.weekStart,
-        Payload: JSON.stringify(weeklyActions),
-      },
-      {
-        "Record Type": "Meeting Notes",
-        "Record ID": "All Meeting Notes",
-        Payload: JSON.stringify(meetingNotes),
-      },
+        },
+      ),
+      ...jobs.flatMap((job) => backupWorkbookRows("Job", job.id, job)),
+      ...assemblyRecipes.flatMap((recipe) =>
+        backupWorkbookRows("Assembly Recipe", recipe.id, recipe),
+      ),
+      ...customerOrganizationFolders.flatMap((folder) =>
+        backupWorkbookRows("Customer Organization Folder", folder.id, folder),
+      ),
+      ...backupWorkbookRows(
+        "Weekly Actions",
+        weeklyActions.current.weekStart,
+        weeklyActions,
+      ),
+      ...backupWorkbookRows(
+        "Meeting Notes",
+        "All Meeting Notes",
+        meetingNotes,
+      ),
     ];
     const backupSheet = XLSX.utils.json_to_sheet(backupRows);
-    backupSheet["!cols"] = [{ wch: 20 }, { wch: 28 }, { wch: 100 }];
+    backupSheet["!cols"] = [
+      { wch: 30 },
+      { wch: 28 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 100 },
+    ];
     XLSX.utils.book_append_sheet(workbook, backupSheet, "Complete Backup");
 
     const summarySheet = XLSX.utils.aoa_to_sheet([
@@ -2902,6 +2900,7 @@ export default function Home() {
       ["Customer Organization Folders", customerOrganizationFolders.length],
       ["Weekly Action Archives", weeklyActions.archives.length],
       ["Meeting Notes", meetingNotes.length],
+      ["Backup Format", "Version 2 - oversized records are split safely across rows"],
       [],
       [
         "Important",
@@ -2942,10 +2941,7 @@ export default function Home() {
       const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
         defval: "",
       });
-      const parsed = rows.map((row) => ({
-        type: String(row["Record Type"] ?? ""),
-        payload: String(row.Payload ?? ""),
-      }));
+      const parsed = assembleBackupRecords(rows);
       const infoRow = parsed.find((row) => row.type === "Backup Info");
       const info = infoRow ? JSON.parse(infoRow.payload) : null;
       if (info?.format !== "krypton-solutions-oor-backup") {
@@ -3285,7 +3281,7 @@ export default function Home() {
           <div>
             <p className="eyebrow">Krypton Solutions OOR</p>
             <h1>{title}</h1>
-            <p className="date-line">Version 82 · {dateLabel(chicagoDateKey())}</p>
+            <p className="date-line">Version 83 · {dateLabel(chicagoDateKey())}</p>
           </div>
           <div className="topbar-actions">
             {(activeView === "commercial" || activeView === "aerospace") && (

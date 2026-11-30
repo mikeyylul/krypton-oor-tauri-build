@@ -60,9 +60,42 @@ jobs[0].specialProcessOrder = ["Polymerics", "External Testing"];
 jobs[0].polymericsTurnDays = 2;
 jobs[0].externalTestingTurnDays = 3;
 jobs[0].kryptonDockDateOverride = day(12);
+const oversizedBackupText = `Oversized backup note: ${"0123456789".repeat(4_200)} 🚀 complete`;
+jobs[0].notes = [{
+  id: "long-backup-note",
+  date: day(-1),
+  createdAt: `${day(-1)}T12:00:00.000Z`,
+  text: oversizedBackupText,
+}];
 jobs[4].customer = jobs[0].customer;
 const folder = { id: "test-folder", name: "Large organization", division: "Commercial",
   collapsed: false, customers: Array.from(new Set(jobs.map((job) => job.customer.trim()))) };
+const recipe = {
+  id: "test-recipe", name: "Test CCA", outputLevel: "CCA", outputKsid: "CCA-100",
+  division: "Commercial", customer: jobs[0].customer, pnName: "Test CCA Assembly",
+  outputPn: "CCA-PN-100", outputRev: "B", contact: "Backup Tester", assemblyTurnDays: 4,
+  requirements: [{ id: "test-requirement", inputLevel: "PCBA", ksid: jobs[0].ksid,
+    pnName: jobs[0].pnName, pn: jobs[0].pn, rev: jobs[0].rev, quantityPerAssembly: 2 }],
+  createdAt: `${day(-2)}T12:00:00.000Z`,
+};
+const weekStartDate = new Date(`${day(0)}T12:00:00Z`);
+const weekday = weekStartDate.getUTCDay();
+weekStartDate.setUTCDate(weekStartDate.getUTCDate() - (weekday === 0 ? 6 : weekday - 1));
+const weekStart = weekStartDate.toISOString().slice(0, 10);
+const weeklyActions = {
+  current: {
+    weekStart,
+    weekEnd: new Date(weekStartDate.getTime() + 4 * 86400000).toISOString().slice(0, 10),
+    days: Array.from({ length: 5 }, (_, index) => ({
+      date: new Date(weekStartDate.getTime() + index * 86400000).toISOString().slice(0, 10),
+      tasks: index === 0 ? [{ id: "backup-task", text: "Verify backup round trip", complete: false,
+        createdAt: `${day(0)}T12:00:00.000Z` }] : [],
+    })),
+  },
+  archives: [],
+};
+const meetingNotes = [{ id: "backup-meeting-note", date: day(0), division: "Commercial",
+  customer: jobs[0].customer, text: "Backup meeting note", createdAt: `${day(0)}T12:00:00.000Z` }];
 const dockSource = source.slice(source.indexOf("function materialsReadyDate("), source.indexOf("function pcbaReadyForKitting(")).replace("job: Job", "job");
 const dock = Function("latestDate", dockSource + "; return materialsReadyDate;")((dates) => dates.sort().at(-1) || "");
 assert.equal(dock(jobs[0]), day(2), "Undated items do not block dock date");
@@ -78,13 +111,21 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   assert(ready, "Vite server started");
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({
+    headless: true,
+    ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+      ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+      : {}),
+  });
   const context = await browser.newContext({ acceptDownloads: true, timezoneId: "America/Chicago" });
-  await context.addInitScript(({ jobs, folder }) => {
+  await context.addInitScript(({ jobs, folder, recipe, weeklyActions, meetingNotes }) => {
     const key = "projectflow-manufacturing-v3";
     if (!localStorage.getItem("v74-test-seeded")) {
       localStorage.setItem(key, JSON.stringify(jobs));
       localStorage.setItem("krypton-oor-customer-organization-folders-v1", JSON.stringify([folder]));
+      localStorage.setItem("krypton-oor-assembly-recipes-v1", JSON.stringify([recipe]));
+      localStorage.setItem("krypton-oor-weekly-actions-v1", JSON.stringify(weeklyActions));
+      localStorage.setItem("krypton-oor-meeting-notes-v1", JSON.stringify(meetingNotes));
       localStorage.setItem("krypton-oor-quotes-v1", JSON.stringify([{ id: "obsolete-quote" }]));
       localStorage.setItem("v74-test-seeded", "1");
     }
@@ -99,7 +140,7 @@ try {
       write: async (items) => { window.__copiedHtml = await (await items[0].getType("text/html")).text(); },
       writeText: async (text) => { window.__copiedHtml = text; },
     }, configurable: true });
-  }, { jobs, folder });
+  }, { jobs, folder, recipe, weeklyActions, meetingNotes });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -214,11 +255,51 @@ try {
   const backupWorkbook = XLSX.readFile(backupFile);
   assert.deepEqual(backupWorkbook.SheetNames, ["Complete Backup", "Read Me"]);
   const backupRows = XLSX.utils.sheet_to_json(backupWorkbook.Sheets["Complete Backup"]);
-  assert.equal(backupRows.filter((row) => row["Record Type"] === "Job").length, 80);
-  assert.equal(backupRows.filter((row) => row["Record Type"] === "Customer Organization Folder").length, 1);
+  assert(
+    backupRows.every((row) => String(row.Payload ?? "").length <= 30_000),
+    "Every backup cell stays below Excel's 32,767-character limit",
+  );
+  assert.equal(
+    new Set(backupRows.filter((row) => row["Record Type"] === "Job").map((row) => row["Record ID"])).size,
+    80,
+  );
+  assert.equal(
+    new Set(backupRows.filter((row) => row["Record Type"] === "Customer Organization Folder").map((row) => row["Record ID"])).size,
+    1,
+  );
+  const longJobRows = backupRows
+    .filter((row) => row["Record Type"] === "Job" && row["Record ID"] === "test-0")
+    .sort((a, b) => Number(a["Payload Part"]) - Number(b["Payload Part"]));
+  assert(longJobRows.length > 1, "An oversized job record is split across backup rows");
+  assert.equal(JSON.parse(longJobRows.map((row) => row.Payload).join("")).notes[0].text, oversizedBackupText);
+  await page.evaluate(() => {
+    for (const key of [
+      "projectflow-manufacturing-v3",
+      "krypton-oor-assembly-recipes-v1",
+      "krypton-oor-customer-organization-folders-v1",
+      "krypton-oor-weekly-actions-v1",
+      "krypton-oor-meeting-notes-v1",
+    ]) localStorage.removeItem(key);
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByLabel("Import complete Excel backup").setInputFiles(backupFile);
-  await page.getByText(/Backup restored: 80 jobs/).waitFor();
+  await page.getByText(/Backup restored: 80 jobs, 1 assembly configurations, 1 organization folders, and 1 meeting notes/).waitFor();
+  await page.waitForTimeout(900);
+  const restoredBackup = await page.evaluate(() => ({
+    jobs: JSON.parse(localStorage.getItem("projectflow-manufacturing-v3")),
+    recipes: JSON.parse(localStorage.getItem("krypton-oor-assembly-recipes-v1")),
+    folders: JSON.parse(localStorage.getItem("krypton-oor-customer-organization-folders-v1")),
+    weekly: JSON.parse(localStorage.getItem("krypton-oor-weekly-actions-v1")),
+    meetings: JSON.parse(localStorage.getItem("krypton-oor-meeting-notes-v1")),
+  }));
+  assert.equal(restoredBackup.jobs.length, 80);
+  assert.equal(restoredBackup.jobs.find((job) => job.id === "test-0").notes[0].text, oversizedBackupText);
+  assert.equal(restoredBackup.recipes[0].requirements[0].pn, jobs[0].pn);
+  assert.equal(restoredBackup.folders[0].customers.length, folder.customers.length);
+  assert.equal(restoredBackup.weekly.current.days[0].tasks[0].text, "Verify backup round trip");
+  assert.equal(restoredBackup.meetings[0].text, "Backup meeting note");
 
   await page.evaluate(() => {
     window.__nativeExport = null;
@@ -239,8 +320,9 @@ try {
   const nativeWorkbook = XLSX.read(Buffer.from(nativeBackup.args.contentsBase64, "base64"));
   assert.deepEqual(nativeWorkbook.SheetNames, ["Complete Backup", "Read Me"]);
   assert.equal(
-    XLSX.utils.sheet_to_json(nativeWorkbook.Sheets["Complete Backup"])
-      .filter((row) => row["Record Type"] === "Job").length,
+    new Set(XLSX.utils.sheet_to_json(nativeWorkbook.Sheets["Complete Backup"])
+      .filter((row) => row["Record Type"] === "Job")
+      .map((row) => row["Record ID"])).size,
     80,
     "Native Windows save receives every job",
   );
@@ -268,7 +350,7 @@ try {
   assert(jobExcelHtml.includes(expectedKryptonDock), "Job Excel Format uses Krypton Dock Date");
   assert(!jobExcelHtml.includes("91004"), "Completed job is not copied");
   assert.deepEqual(errors, []);
-  console.log("PASS: Version 82 subject format with all Version 70-81 regressions.");
+  console.log("PASS: Version 83 backup round-trip and manual email draft with all Version 70-82 regressions.");
 } finally {
   await browser?.close();
   if (process.platform === "win32") spawn("taskkill", ["/pid", String(server.pid), "/T", "/F"]);

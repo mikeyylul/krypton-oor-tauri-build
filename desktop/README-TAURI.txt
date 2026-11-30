@@ -1,5 +1,5 @@
-Krypton Solutions OOR 82.0.0 for Windows 11 x64
-Rebuilt from Version 69 with the requested Version 70–82 changes.
+Krypton Solutions OOR 83.0.0 for Windows 11 x64
+Rebuilt from Version 69 with the requested Version 70–83 changes.
 
 Open Overview and click Weekly Report below the overview summary cards.
 The Excel workbook contains Commercial, Aerospace, Customer Supplied, and Need Shortage Report sheets. It includes unreceived KSPs overdue or due through Sunday of the current Chicago calendar week and undated KSPs. Each sheet groups KSPs into one multiline row per job. Issued-part due dates use MM/DD/YYYY, and KS Purchasing Team Comments is included as a blank column. Undated entries sort last. Missing lists use the existing business-day calendar and a two-business-day purchasing target, including overdue targets.
@@ -28,6 +28,8 @@ Version 80 opens an editable Outlook project-confirmation draft after a project 
 Version 81 adds targeted field-by-field OCR for Krypton booking screenshots, prioritizes the actual Project Part Number and Rev No fields, reports how many fields were populated, and keeps the form editable for review. Classic Outlook drafts now use late-bound Windows automation to avoid Outlook interop type-library errors, and an Open email draft button allows any saved job or project family to retry the draft without creating another job.
 
 Version 82 formats standard project-confirmation subjects as PN Rev, such as JAUD2042 Rev A, without a slash and without duplicating the Rev prefix.
+
+Version 83 splits oversized backup records across numbered Excel rows so long notes and other large records do not exceed Excel's per-cell text limit. Import reassembles and validates every part, while Version 1 backups remain supported. Complete-backup round-trip coverage now verifies jobs, assembly configurations, organization folders, Weekly Actions, and Meeting Notes. Creating a job no longer opens Outlook automatically; use the existing Open email draft button when needed.
 
 Use the installer under Installer, or run Portable/KryptonOOR.exe.
 The application identifier and existing job storage keys are retained.

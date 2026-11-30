@@ -8,6 +8,7 @@ const readText = (filePath) =>
   fs.readFileSync(filePath, "utf8").replace(/\r\n/g, "\n");
 const appSource = readText(path.join(siteRoot, "app/page.tsx"));
 const desktopSource = readText(path.join(desktopRoot, "src/App.tsx"));
+const backupSource = readText(path.join(desktopRoot, "src/backup.ts"));
 const config = JSON.parse(
   fs.readFileSync(path.join(desktopRoot, "src-tauri/tauri.conf.json"), "utf8"),
 );
@@ -196,10 +197,32 @@ for (const fragment of [
   "Deliver to 3060 Summit Avenue, Plano, TX | 75074",
   "Kitting-grp@krypton-solutions.com",
   "Not Set - Awaiting PCBAs",
+  "backupWorkbookRows",
+  "assembleBackupRecords",
+  'version: 2',
 ]) {
   if (!desktopSource.includes(fragment)) {
     throw new Error(`Missing Version 82 project-confirmation behavior: ${fragment}`);
   }
+}
+for (const fragment of [
+  "BACKUP_PAYLOAD_CELL_LIMIT",
+  "splitBackupPayload",
+  "backupWorkbookRows",
+  "assembleBackupRecords",
+  '"Payload Part"',
+  '"Payload Parts"',
+]) {
+  if (!backupSource.includes(fragment)) {
+    throw new Error(`Missing Version 83 backup behavior: ${fragment}`);
+  }
+}
+const createJobSource = desktopSource.slice(
+  desktopSource.indexOf("function createJob("),
+  desktopSource.indexOf("async function createRfqFolder("),
+);
+if (createJobSource.includes("openProjectConfirmationInOutlook")) {
+  throw new Error("Creating a job must not automatically open an Outlook draft.");
 }
 for (const fragment of [
   "fn open_outlook_draft",
@@ -221,7 +244,7 @@ for (const fragment of [
 if (!desktopSource.includes('` Rev ${subjectRevision}`') || desktopSource.includes('`/Rev ${subjectJob.rev}`')) {
   throw new Error("Project-confirmation subjects must format the identity as PN Rev without a slash.");
 }
-if (config.version !== "82.0.0") {
-  throw new Error("The Windows package version must be 82.0.0.");
+if (config.version !== "83.0.0") {
+  throw new Error("The Windows package version must be 83.0.0.");
 }
-console.log("Validated Version 82 subject formatting and Version 81 regressions.");
+console.log("Validated Version 83 backup round-trip and manual email-draft behavior.");

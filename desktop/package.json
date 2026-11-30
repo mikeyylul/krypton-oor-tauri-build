@@ -1,14 +1,14 @@
 {
   "name": "krypton-solutions-oor-offline-ui",
   "private": true,
-  "version": "82.0.0",
+  "version": "83.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite --config vite.config.mjs --host 127.0.0.1 --port 1420",
     "prepare:ocr": "node scripts/prepare-ocr-assets.mjs",
     "build": "npm run prepare:ocr && vite build --config vite.config.mjs",
     "build:ui": "npm run prepare:ocr && vite build --config vite.config.mjs",
-    "validate": "node scripts/validate-offline.mjs && node scripts/validate-tauri.mjs",
+    "validate": "node scripts/validate-offline.mjs && node scripts/validate-tauri.mjs && node scripts/verify-backup-roundtrip.mjs",
     "tauri": "tauri",
     "tauri:build": "tauri build"
   },
