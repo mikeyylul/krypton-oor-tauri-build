@@ -8,10 +8,27 @@ const source = fs.readFileSync("../app/page.tsx", "utf8");
 const sample = source.match(/const starterJobs: Job\[\] = (\[[\s\S]*?\n\]);/);
 assert(sample, "Website fixture template");
 const template = Function("return " + sample[1])()[0];
-const day = (offset) => {
-  const date = new Date(); date.setUTCDate(date.getUTCDate() + offset);
-  return date.toISOString().slice(0, 10);
-};
+const chicagoToday = Object.fromEntries(
+  new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  })
+    .formatToParts(new Date())
+    .map((part) => [part.type, part.value]),
+);
+const day = (offset) =>
+  new Date(
+    Date.UTC(
+      Number(chicagoToday.year),
+      Number(chicagoToday.month) - 1,
+      Number(chicagoToday.day) + offset,
+      12,
+    ),
+  )
+    .toISOString()
+    .slice(0, 10);
 const shortage = (id, dueDate, customerSupplied = false, complete = false) => ({
   id, kspNumber: "KSP-" + id, pnNumber: "PART-" + id, quantity: "10",
   dueDate, customerSupplied, complete, comments: "",
