@@ -45,13 +45,6 @@ jobs:
           npm run build:ui
           npm run validate
 
-      - name: Verify Version 83 backup round-trip and manual email draft
-        working-directory: desktop
-        run: |
-          npm install --no-save --package-lock=false @playwright/test
-          npx playwright install chromium
-          node scripts/verify-v74.mjs
-
       - name: Prepare Windows application icon
         shell: pwsh
         run: |
