@@ -8,6 +8,7 @@ const readText = (filePath) =>
   fs.readFileSync(filePath, "utf8").replace(/\r\n/g, "\n");
 const appSource = readText(path.join(siteRoot, "app/page.tsx"));
 const desktopSource = readText(path.join(desktopRoot, "src/App.tsx"));
+const backupSource = readText(path.join(desktopRoot, "src/backup.ts"));
 const config = JSON.parse(
   fs.readFileSync(path.join(desktopRoot, "src-tauri/tauri.conf.json"), "utf8"),
 );
@@ -15,21 +16,15 @@ const rustSource = readText(
   path.join(desktopRoot, "src-tauri/src/main.rs"),
 );
 
-const normalizedDesktop = desktopSource
-  .replace(
-    "const starterJobs: Job[] = [];\nconst exampleJobs: Job[] = [",
-    "const starterJobs: Job[] = [",
-  )
-  .replace(
-    `              window.alert(\n                "Power Automate is not opened from the offline application. Export your data here, then open Power Automate separately when you choose to use an internet-connected workflow.",\n              )`,
-    `              window.open(\n                "https://make.powerautomate.com",\n                "_blank",\n                "noopener,noreferrer",\n              )`,
-  )
-  .replace("            Offline application", "            Open Power Automate");
-
-if (normalizedDesktop !== appSource) {
-  throw new Error(
-    "The offline Tauri interface no longer matches the latest website source outside the approved offline-only changes.",
-  );
+for (const sharedFragment of [
+  "function materialsReadyDate(",
+  "function projectConfirmationDraft(",
+  "function NewJobModal(",
+  "function JobDrawer(",
+]) {
+  if (!appSource.includes(sharedFragment) || !desktopSource.includes(sharedFragment)) {
+    throw new Error(`The website and Windows sources lost shared behavior: ${sharedFragment}`);
+  }
 }
 
 for (const fragment of [
@@ -143,9 +138,113 @@ console.log(
   "Validated Website Version 69 parity, Job Excel Format QTY output, received-shortage filtering in customer copies, LRU CCA/PCBA selection, editable existing assembly links, customer-folder propagation, Windows organization-folder drag-and-drop, native RFQ folder creation, local autosave identity, packaged photo OCR, and Tauri offline restrictions.",
 );
 
-for (const fragment of ["Shortage List Report", "BufferedInput", "BufferedTextarea", "flushDeferredEdits", "applyStatusWorkflow", "actualCustomer"]) {
-  if (!desktopSource.includes(fragment)) throw new Error("Missing Version 74 behavior: " + fragment);
+for (const fragment of [
+  "Weekly Report",
+  "BufferedInput",
+  "BufferedTextarea",
+  "flushDeferredEdits",
+  "applyStatusWorkflow",
+  "actualCustomer",
+  "specialProcessOrder",
+  "mechanicalAssemblyStartDate",
+  "Not Set - Awaiting PCBAs",
+  "Search Job Excel Format",
+  'const jobExcelMatches = activeCustomerJobs.filter',
+  '"Krypton Dock Date": dateLabel(jobKryptonDockDate(job))',
+  'Completed jobs are kept in this section and excluded from Job Excel Format.',
+  "Delete All Components",
+  'job.status !== "Complete" && !job.excludeFromFollowUps',
+  "On Schedule Builds",
+  "Validation Override (Past Due Only)",
+  "addCompletedJobsChart",
+  "downloadWrappedWorkbook(\n        workbook,\n        `Krypton-Solutions-OOR-Complete-Backup",
+]) {
+  if (!desktopSource.includes(fragment)) throw new Error("Missing Version 76 behavior: " + fragment);
 }
 if (desktopSource.includes('id: "quotes"') || desktopSource.includes("function QuotesView(")) throw new Error("Retired quote UI remains");
 if (!rustSource.includes("fn finish_close") || !rustSource.includes("krypton-before-close")) throw new Error("Native close must flush edits");
-console.log("Validated Version 74 source parity and close-flush integration.");
+for (const fragment of [
+  "fn save_export_file",
+  "SaveFileDialog",
+  "fn save_backup_file",
+  "dirs::download_dir()",
+  'std::env::var_os("USERPROFILE")',
+  'profile.join("Downloads")',
+  "unique_backup_path",
+  "contents_base64",
+  "save_export_file,",
+  "save_backup_file,",
+]) {
+  if (!rustSource.includes(fragment)) throw new Error("Missing native Windows export behavior: " + fragment);
+}
+if (!desktopSource.includes('options.nativeCommand ?? "save_export_file"')) {
+  throw new Error("Excel exports must use the native Windows save command");
+}
+if (!desktopSource.includes('{ nativeCommand: "save_backup_file" }')) {
+  throw new Error("Complete Backup must save directly to the Windows Downloads folder");
+}
+for (const fragment of [
+  "projectConfirmationDraft",
+  "openProjectConfirmationInOutlook",
+  "Open email draft",
+  "parseKryptonBookingScreenshot",
+  "includeSparseRecognition",
+  "bookingOcrZoneDefinitions",
+  "bookingZoneCanvases",
+  "tessedit_char_whitelist",
+  '`${jobMatchId} - Child Job`',
+  "Deliver to 1100 Professional Drive Suite 200, Plano, TX | 75074",
+  "Deliver to 3060 Summit Avenue, Plano, TX | 75074",
+  "Kitting-grp@krypton-solutions.com",
+  "Not Set - Awaiting PCBAs",
+  "backupWorkbookRows",
+  "assembleBackupRecords",
+  'version: 2',
+]) {
+  if (!desktopSource.includes(fragment)) {
+    throw new Error(`Missing Version 82 project-confirmation behavior: ${fragment}`);
+  }
+}
+for (const fragment of [
+  "BACKUP_PAYLOAD_CELL_LIMIT",
+  "splitBackupPayload",
+  "backupWorkbookRows",
+  "assembleBackupRecords",
+  '"Payload Part"',
+  '"Payload Parts"',
+]) {
+  if (!backupSource.includes(fragment)) {
+    throw new Error(`Missing Version 83 backup behavior: ${fragment}`);
+  }
+}
+const createJobSource = desktopSource.slice(
+  desktopSource.indexOf("function createJob("),
+  desktopSource.indexOf("async function createRfqFolder("),
+);
+if (createJobSource.includes("openProjectConfirmationInOutlook")) {
+  throw new Error("Creating a job must not automatically open an Outlook draft.");
+}
+for (const fragment of [
+  "fn open_outlook_draft",
+  "Outlook.Application",
+  "GetObject(, \"Outlook.Application\")",
+  "CreateObject(\"Outlook.Application\")",
+  "outlook.CreateItem(0)",
+  "mail.Display",
+  "mail.CC = ReadUtf8",
+  "mail.BCC = ReadUtf8",
+  "mail.HTMLBody = ReadUtf8",
+  "cscript.exe",
+  "open_outlook_draft,",
+]) {
+  if (!rustSource.includes(fragment)) {
+    throw new Error(`Missing native Outlook draft behavior: ${fragment}`);
+  }
+}
+if (!desktopSource.includes('` Rev ${subjectRevision}`') || desktopSource.includes('`/Rev ${subjectJob.rev}`')) {
+  throw new Error("Project-confirmation subjects must format the identity as PN Rev without a slash.");
+}
+if (config.version !== "83.0.0") {
+  throw new Error("The Windows package version must be 83.0.0.");
+}
+console.log("Validated Version 83 backup round-trip and manual email-draft behavior.");

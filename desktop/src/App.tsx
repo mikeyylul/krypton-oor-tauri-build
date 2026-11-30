@@ -19,6 +19,7 @@ import {
   Gauge,
   LayoutDashboard,
   Image as ImageIcon,
+  Mail,
   Menu,
   PackageCheck,
   Plus,
@@ -44,6 +45,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
+import { assembleBackupRecords, backupWorkbookRows } from "./backup";
 
 
 const pendingTextEdits = new Map<string, () => void>();
@@ -119,7 +121,97 @@ function BufferedTextarea(props: ComponentProps<"textarea">) {
 
 // SheetJS Community Edition ignores alignment styles on export.
 // Add wrap alignment to its generated OOXML styles using its bundled ZIP writer.
-function downloadWrappedWorkbook(workbook: XLSX.WorkBook, filename: string) {
+function addCompletedJobsChart(
+  archive: any,
+  cfb: any,
+  worksheetNumber: number,
+) {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const add = (path: string, xml: string) =>
+    cfb.utils.cfb_add(archive, path, encode(xml));
+  const find = (suffix: string) =>
+    archive.FullPaths.findIndex((path: string) => path.endsWith(suffix));
+  const patchEntry = (suffix: string, update: (xml: string) => string) => {
+    const index = find(suffix);
+    if (index < 0) throw new Error(`Excel package entry missing: ${suffix}`);
+    const entry = archive.FileIndex[index];
+    const xml = update(new TextDecoder().decode(new Uint8Array(entry.content)));
+    entry.content = encode(xml);
+    entry.size = entry.content.length;
+  };
+
+  const sheetPath = `/xl/worksheets/sheet${worksheetNumber}.xml`;
+  patchEntry(sheetPath, (xml) =>
+    xml.replace(
+      "</worksheet>",
+      '<drawing r:id="rId999"/></worksheet>',
+    ),
+  );
+  add(
+    `xl/worksheets/_rels/sheet${worksheetNumber}.xml.rels`,
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId999" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>' +
+      "</Relationships>",
+  );
+  add(
+    "xl/drawings/drawing1.xml",
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">' +
+      '<xdr:twoCellAnchor><xdr:from><xdr:col>10</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>' +
+      '<xdr:to><xdr:col>17</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>20</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>' +
+      '<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Completed Jobs Delivery Chart"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm/>' +
+      '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/></a:graphicData></a:graphic>' +
+      '</xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>',
+  );
+  add(
+    "xl/drawings/_rels/drawing1.xml.rels",
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/>' +
+      "</Relationships>",
+  );
+  add(
+    "xl/charts/chart1.xml",
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:chart>' +
+      '<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>Completed Job Delivery Performance</a:t></a:r></a:p></c:rich></c:tx><c:layout/><c:overlay val="0"/></c:title>' +
+      '<c:plotArea><c:layout/><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="1"/>' +
+      '<c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Jobs</c:v></c:tx>' +
+      '<c:cat><c:strRef><c:f>\'Completed Jobs\'!$L$2:$L$4</c:f></c:strRef></c:cat>' +
+      '<c:val><c:numRef><c:f>\'Completed Jobs\'!$M$2:$M$4</c:f></c:numRef></c:val></c:ser>' +
+      '<c:axId val="97234001"/><c:axId val="97234002"/></c:barChart>' +
+      '<c:catAx><c:axId val="97234001"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/><c:tickLblPos val="nextTo"/><c:crossAx val="97234002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx>' +
+      '<c:valAx><c:axId val="97234002"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/><c:majorGridlines/><c:numFmt formatCode="0" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="97234001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>' +
+      '</c:plotArea><c:plotVisOnly val="1"/><c:dispBlanksAs val="zero"/></c:chart></c:chartSpace>',
+  );
+  patchEntry("/[Content_Types].xml", (xml) =>
+    xml.replace(
+      "</Types>",
+      '<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>' +
+      '<Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>' +
+      "</Types>",
+    ),
+  );
+}
+
+function bytesToBase64(bytes: Uint8Array) {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  }
+  return window.btoa(binary);
+}
+
+async function downloadWrappedWorkbook(
+  workbook: XLSX.WorkBook,
+  filename: string,
+  options: {
+    completedJobsChart?: boolean;
+    nativeCommand?: "save_export_file" | "save_backup_file";
+  } = {},
+): Promise<boolean | string | null> {
   const cfb = (XLSX as any).CFB;
   const archive = cfb.read(new Uint8Array(XLSX.write(workbook, {
     type: "array", bookType: "xlsx", compression: false,
@@ -135,8 +227,23 @@ function downloadWrappedWorkbook(workbook: XLSX.WorkBook, filename: string) {
     ) + "</cellXfs>");
   entry.content = new TextEncoder().encode(xml);
   entry.size = entry.content.length;
-  const bytes = cfb.write(archive, { type: "buffer", fileType: "zip", compression: false });
-  const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], {
+  if (options.completedJobsChart) {
+    const completedIndex = workbook.SheetNames.indexOf("Completed Jobs");
+    if (completedIndex >= 0) addCompletedJobsChart(archive, cfb, completedIndex + 1);
+  }
+  const bytes = new Uint8Array(cfb.write(archive, {
+    type: "buffer", fileType: "zip", compression: false,
+  }));
+  const nativeSave = desktopInvoke<string | null>(
+    options.nativeCommand ?? "save_export_file",
+    {
+      defaultName: filename,
+      contentsBase64: bytesToBase64(bytes),
+    },
+  );
+  if (nativeSave) return await nativeSave;
+
+  const url = URL.createObjectURL(new Blob([bytes], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   }));
   const link = document.createElement("a");
@@ -146,6 +253,7 @@ function downloadWrappedWorkbook(workbook: XLSX.WorkBook, filename: string) {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  return true;
 }
 
 type Division = "Commercial" | "Aerospace";
@@ -311,6 +419,7 @@ type Job = {
   poNumber: string;
   quoteNumber: string;
   status: JobStatus;
+  completedDate?: string;
   buildLevel?: BuildLevel;
   familyId?: string;
   projectFamilyName?: string;
@@ -321,6 +430,8 @@ type Job = {
   quantityReleases?: QuantityRelease[];
   mechanicalShipments?: MechanicalShipment[];
   specialProcesses: string[];
+  specialProcessOrder?: string[];
+  mechanicalAssemblyStartDate?: string;
   otherSpecialProcess: string;
   otherSpecialProcessTurnDays: number;
   polymericsOptions: PolymericsOption[];
@@ -470,6 +581,229 @@ function desktopInvoke<T>(
   if (!bridge?.invoke) return null;
   return bridge.invoke<T>(command, args);
 }
+
+const commercialProjectCc = [
+  "David.Doan@krypton-solutions.com",
+  "Jovanny.Dominguez@krypton-solutions.com",
+  "Sweta.Chovatiya@krypton-solutions.com",
+  "chirag@krypton-solutions.com",
+  "JDhugga@krypton-solutions.com",
+  "KSENG@krypton-solutions.com",
+  "nchheng@krypton-solutions.com",
+  "fabrication@krypton-solutions.com",
+];
+const aerospaceProjectCc = [
+  "David.Doan@krypton-solutions.com",
+  "Jovanny.Dominguez@krypton-solutions.com",
+  "kseng_ITAR@krypton-solutions.com",
+  "chirag@krypton-solutions.com",
+  "cody@krypton-solutions.com",
+  "Andrew.Vavrinak@krypton-solutions.com",
+  "James.Boyd@krypton-solutions.com",
+  "nchheng@krypton-solutions.com",
+  "ITARCam@krypton-solutions.com",
+];
+const projectConfirmationBcc = [
+  "Kitting-grp@krypton-solutions.com",
+  "purchasing@krypton-solutions.com",
+];
+
+function escapeEmailHtml(value: unknown) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function confirmationDateLabel(value: string) {
+  if (!value) return "Not Set";
+  const [year, month, day] = value.split("-");
+  return year && month && day ? `${month}/${day}/${year}` : value;
+}
+
+function projectConfirmationTurnTimes(jobs: Job[]) {
+  const family = jobs.length > 1;
+  const lines: string[] = [];
+  const add = (line: string) => {
+    if (line && !lines.includes(line)) lines.push(line);
+  };
+  const suffixFor = (job: Job) =>
+    family
+      ? ` (${jobBuildLevel(job)} ${job.pn || job.pnName || job.jobNumber})`
+      : "";
+
+  jobs.forEach((job) => {
+    const level = jobBuildLevel(job);
+    const suffix = suffixFor(job);
+    if (level === "PCBA" && job.fabricationTurnDays > 0) {
+      add(
+        `PCB Fabrication Turn Time${suffix} = ${job.fabricationTurnDays} Business Day${
+          job.fabricationTurnDays === 1 ? "" : "s"
+        }`,
+      );
+    }
+    if (job.assemblyTurnDays > 0) {
+      const label = level === "PCBA" ? "PCB Assembly" : `${level} Assembly`;
+      add(
+        `${label} Turn Time${suffix} = ${job.assemblyTurnDays} Business Day${
+          job.assemblyTurnDays === 1 ? "" : "s"
+        }`,
+      );
+    }
+    orderedSpecialProcesses(job).forEach((process) => {
+      const names =
+        process === "Polymerics" && job.polymericsOptions.length
+          ? job.polymericsOptions
+          : [specialProcessLabel(job, process)];
+      const days = specialProcessDays(job, process);
+      names.forEach((name) =>
+        add(
+          days > 0
+            ? `${name} Turn Time${suffix} = ${days} Business Day${days === 1 ? "" : "s"}`
+            : `${name}${suffix}`,
+        ),
+      );
+    });
+  });
+  return lines;
+}
+
+function projectConfirmationDraft(jobs: Job[]) {
+  const rank: Record<BuildLevel, number> = { LRU: 0, CCA: 1, PCBA: 2 };
+  const orderedJobs = [...jobs].sort(
+    (left, right) =>
+      rank[jobBuildLevel(left)] - rank[jobBuildLevel(right)],
+  );
+  const subjectJob = orderedJobs[0];
+  const projectTypeJob =
+    jobs.find((job) => job.projectType === "UPGRADE") ??
+    jobs.find((job) => job.projectType === "RMA");
+  const highestLevel = jobBuildLevel(subjectJob);
+  const confirmationLabel =
+    projectTypeJob?.projectType === "UPGRADE"
+      ? "UPGRADE Project Confirmation"
+      : projectTypeJob?.projectType === "RMA"
+        ? "RMA Project Confirmation"
+        : highestLevel === "LRU"
+          ? "LRU Project Confirmation"
+          : highestLevel === "CCA"
+            ? "CCA Project Confirmation"
+            : "Project Confirmation";
+  const subjectRevision = subjectJob.rev
+    .trim()
+    .replace(/^rev(?:ision)?\s*/i, "");
+  const projectIdentity =
+    highestLevel === "PCBA"
+      ? `${subjectJob.pn || subjectJob.pnName}${subjectRevision ? ` Rev ${subjectRevision}` : ""}`
+      : subjectJob.pnName || subjectJob.pn;
+  const subject = `${confirmationLabel} - PO ${subjectJob.poNumber} - Quote ${subjectJob.quoteNumber} - ${projectIdentity} - Job ${subjectJob.jobNumber} - KSID ${subjectJob.ksid}`;
+  const division = subjectJob.division;
+  const address =
+    division === "Commercial"
+      ? "Deliver to 1100 Professional Drive Suite 200, Plano, TX | 75074"
+      : "Deliver to 3060 Summit Avenue, Plano, TX | 75074";
+  const rowColors: Record<BuildLevel, string> = {
+    LRU: "#e4dfec",
+    CCA: "#fce4d6",
+    PCBA: "#ffffff",
+  };
+  const tableRows = orderedJobs
+    .map((job) => {
+      const level = jobBuildLevel(job);
+      const dockDate = jobKryptonDockDate(job);
+      const dockLabel =
+        dockDate
+          ? confirmationDateLabel(dockDate)
+          : level === "PCBA"
+            ? "Not Set"
+            : "Not Set - Awaiting PCBAs";
+      return `<tr style="background:${rowColors[level]};">
+        <td style="${emailCellStyle}">${escapeEmailHtml(job.jobNumber)}</td>
+        <td style="${emailCellStyle}">${escapeEmailHtml(job.ksid)}</td>
+        <td style="${emailCellStyle}">${escapeEmailHtml(job.pnName)}</td>
+        <td style="${emailCellStyle}">${escapeEmailHtml(job.pn)}</td>
+        <td style="${emailCellStyle}">${escapeEmailHtml(job.rev)}</td>
+        <td style="${emailCellStyle}">${escapeEmailHtml(job.quantity)}</td>
+        <td style="${emailCellStyle}">${level}</td>
+        <td style="${emailCellStyle}">${escapeEmailHtml(dockLabel)}</td>
+      </tr>`;
+    })
+    .join("");
+  const turnTimeItems = projectConfirmationTurnTimes(orderedJobs)
+    .map((line) => `<li>${escapeEmailHtml(line)}</li>`)
+    .join("");
+  const htmlBody = `<div style="font-family:Aptos,Calibri,Arial,sans-serif;font-size:11pt;color:#000;">
+    <p>Thank you for the PO in support of Quote ${escapeEmailHtml(subjectJob.quoteNumber)}.</p>
+    <p>This order has been reviewed and entered into our system; details are provided below:</p>
+    <table style="border-collapse:collapse;border:1px solid #808080;" cellpadding="0" cellspacing="0">
+      <thead><tr style="background:#4472c4;color:#fff;font-weight:bold;">
+        ${["Job #", "KSID #", "PN Name", "PN", "Rev", "QTY", "Level/Type", "Krypton Dock Date"]
+          .map((heading) => `<th style="${emailHeaderStyle}">${heading}</th>`)
+          .join("")}
+      </tr></thead>
+      <tbody>${tableRows}</tbody>
+    </table>
+    <p><strong>Notes:</strong></p>
+    <ul>
+      <li>Scheduled ship date is tentative and subject to change based on the following:
+        <ul>
+          <li>Dock date for PCBs and/or parts if <strong>ordered</strong> by Krypton</li>
+          <li>Dock date for PCBs and/or parts if <strong>provided</strong> to Krypton
+            <ul><li><em>${escapeEmailHtml(address)}</em></li></ul>
+          </li>
+          <li>3rd Party testing and/or evaluation, including special processes, could affect the turn time</li>
+          <li>Long lead parts and materials could affect the turn time. To assist with component sourcing and status, Krypton can provide a shortage report for review
+            <ul><li>Please allow for 1-2 Business Days for Krypton to procure a Shortage List with dock dates of Materials at Risk</li></ul>
+          </li>
+          <li>New and/or requested EQ and ECOs, if any, could affect the turn time</li>
+          <li>Turn times are based on business days (Monday - Friday) not calendar days${
+            turnTimeItems ? `<ul>${turnTimeItems}</ul>` : ""
+          }</li>
+        </ul>
+      </li>
+    </ul>
+    <p>Thank you again for the order and we appreciate your business. If you have any questions, please let me know.</p>
+  </div>`;
+  return {
+    subject,
+    htmlBody,
+    cc: (division === "Commercial" ? commercialProjectCc : aerospaceProjectCc).join(";"),
+    bcc: projectConfirmationBcc.join(";"),
+  };
+}
+
+async function openProjectConfirmationInOutlook(
+  jobs: Job[],
+  notify: (message: string) => void,
+) {
+  const request = desktopInvoke<string>(
+    "open_outlook_draft",
+    projectConfirmationDraft(jobs),
+  );
+  if (!request) {
+    notify(
+      "Project confirmation drafts can only be opened from the installed Windows app.",
+    );
+    return;
+  }
+  try {
+    await request;
+    notify("Classic Outlook project confirmation draft opened.");
+  } catch (error) {
+    notify(
+      typeof error === "string"
+        ? error
+        : "The job was saved, but Classic Outlook could not open the project confirmation draft.",
+    );
+  }
+}
+
+const emailCellStyle =
+  "border:1px solid #808080;padding:6px 8px;vertical-align:top;white-space:nowrap;";
+const emailHeaderStyle =
+  "border:1px solid #808080;padding:6px 8px;text-align:left;white-space:nowrap;";
 const assemblyRecipesStorageKey = "krypton-oor-assembly-recipes-v1";
 const customerOrganizationStorageKey =
   "krypton-oor-customer-organization-folders-v1";
@@ -777,6 +1111,55 @@ function specialProcessTurnDays(job: Job) {
       ? job.otherSpecialProcessTurnDays
       : 0)
   );
+}
+
+function orderedSpecialProcesses(job: Job) {
+  const selected = job.specialProcesses ?? [];
+  const savedOrder = job.specialProcessOrder ?? [];
+  return [
+    ...savedOrder.filter((process) => selected.includes(process)),
+    ...selected.filter((process) => !savedOrder.includes(process)),
+  ];
+}
+
+function specialProcessLabel(job: Job, process: string) {
+  return process === "Other"
+    ? job.otherSpecialProcess.trim() || "Other Special Process"
+    : process;
+}
+
+function specialProcessMilestoneKey(process: string) {
+  return process === "Polymerics"
+    ? "polymerics"
+    : process === "External Testing"
+      ? "external-testing"
+      : process === "FAI Report"
+        ? "fai-report"
+        : "other-special-process";
+}
+
+function specialProcessDays(job: Job, process: string) {
+  if (process === "Polymerics") return job.polymericsTurnDays;
+  if (process === "External Testing") return job.externalTestingTurnDays;
+  if (process === "Other") return job.otherSpecialProcessTurnDays;
+  return 0;
+}
+
+function mechanicalKryptonDockDate(job: Job) {
+  if (!job.mechanicalAssemblyStartDate) return "";
+  const partialDockDate = activePartialDockDate(job);
+  if (partialDockDate) return partialDockDate;
+  if (job.kryptonDockDateOverride) return job.kryptonDockDateOverride;
+  return addBusinessDays(
+    job.mechanicalAssemblyStartDate,
+    job.assemblyTurnDays + specialProcessTurnDays(job),
+  );
+}
+
+function jobKryptonDockDate(job: Job) {
+  return jobBuildLevel(job) === "PCBA"
+    ? kryptonDockDate(job)
+    : mechanicalKryptonDockDate(job);
 }
 
 function materialsReadyDate(job: Job) {
@@ -1270,6 +1653,7 @@ function normalizeJob(job: Job): Job {
             quantityNumber(job.quantity),
             Math.max(0, Number(job.completedQuantity) || (job.status === "Complete" ? quantityNumber(job.quantity) : 0)),
           ),
+    completedDate: job.completedDate ?? "",
     quantityReleases: (job.quantityReleases ?? []).map((release) => ({
       ...release,
       quantity: Math.max(0, Number(release.quantity) || 0),
@@ -1286,6 +1670,13 @@ function normalizeJob(job: Job): Job {
     specialProcesses: Array.isArray(job.specialProcesses)
       ? job.specialProcesses
       : [],
+    specialProcessOrder: orderedSpecialProcesses({
+      ...job,
+      specialProcesses: Array.isArray(job.specialProcesses)
+        ? job.specialProcesses
+        : [],
+    } as Job),
+    mechanicalAssemblyStartDate: job.mechanicalAssemblyStartDate ?? "",
     otherSpecialProcess: job.otherSpecialProcess ?? "",
     otherSpecialProcessTurnDays: job.otherSpecialProcessTurnDays ?? 0,
     polymericsOptions: (job.polymericsOptions ?? []).map((option) =>
@@ -1611,186 +2002,6 @@ function reconcileAssemblyStatuses(jobs: Job[]) {
 }
 
 const starterJobs: Job[] = [];
-const exampleJobs: Job[] = [
-  {
-    id: "job-24618",
-    division: "Aerospace",
-    customer: "Orion Flight Systems",
-    jobNumber: "24618",
-    ksid: "KS-11842",
-    pnName: "CTRL-8842 Flight Controller",
-    pn: "CTRL-8842",
-    rev: "C",
-    quantity: "24",
-    projectType: "New",
-    contact: "Amanda Reyes",
-    dueDate: "2026-08-14",
-    customerDueDate: "2026-08-14",
-    poNumber: "PO-77194",
-    quoteNumber: "Q-26071",
-    status: "Waiting on Parts",
-    specialProcesses: ["Polymerics"],
-    otherSpecialProcess: "",
-    otherSpecialProcessTurnDays: 0,
-    polymericsOptions: ["Conformal Coating", "Staking"],
-    createdDate: "2026-07-20",
-    fabricationDockDate: "2026-07-22",
-    pcbDockDate: "2026-07-24",
-    pcbArrived: false,
-    fabricationTurnDays: 5,
-    assemblyTurnDays: 10,
-    polymericsTurnDays: 4,
-    externalTestingTurnDays: 0,
-    allPartsReceivedDate: "",
-    noShortageList: false,
-    acceptedPartials: false,
-    partialDeliveries: [],
-    smtDays: 2,
-    workflowCompleted: ["project-creation"],
-    shortages: [
-      {
-        id: "s-1",
-        kspNumber: "KSP-4401",
-        pnNumber: "RES-0402-10K",
-        quantity: "120",
-        dueDate: "2026-07-23",
-        customerSupplied: false,
-        comments: "Received with the first component shipment.",
-        complete: true,
-      },
-      {
-        id: "s-2",
-        kspNumber: "KSP-4402",
-        pnNumber: "IC-MCU-884",
-        quantity: "24",
-        dueDate: "2026-07-25",
-        customerSupplied: false,
-        comments: "Purchasing requested an updated supplier date.",
-        complete: false,
-      },
-    ],
-    notes: [
-      {
-        id: "n-1",
-        date: "2026-07-20",
-        createdAt: "2026-07-20T15:10:00",
-        text: "Project booked. BOM review complete and shortage list sent to purchasing.",
-      },
-    ],
-  },
-  {
-    id: "job-24596",
-    division: "Commercial",
-    customer: "Fujitsu",
-    jobNumber: "24596",
-    ksid: "KS-11790",
-    pnName: "NET-2208 Interface Board",
-    pn: "NET-2208",
-    rev: "B2",
-    quantity: "48",
-    projectType: "Repeat",
-    contact: "David Lee",
-    dueDate: "2026-08-07",
-    customerDueDate: "2026-08-02",
-    poNumber: "PO-88410",
-    quoteNumber: "Q-26042",
-    status: "SMT",
-    specialProcesses: ["External Testing"],
-    otherSpecialProcess: "",
-    otherSpecialProcessTurnDays: 0,
-    polymericsOptions: [],
-    createdDate: "2026-07-15",
-    fabricationDockDate: "2026-07-17",
-    pcbDockDate: "2026-07-18",
-    pcbArrived: true,
-    fabricationTurnDays: 4,
-    assemblyTurnDays: 8,
-    polymericsTurnDays: 0,
-    externalTestingTurnDays: 5,
-    allPartsReceivedDate: "2026-07-19",
-    noShortageList: false,
-    acceptedPartials: false,
-    partialDeliveries: [],
-    smtDays: 3,
-    workflowCompleted: [
-      "project-creation",
-      "shortage-list",
-      "fabrication-dock",
-      "kitting",
-    ],
-    shortages: [
-      {
-        id: "s-3",
-        kspNumber: "KSP-4368",
-        pnNumber: "CONN-44P",
-        quantity: "48",
-        dueDate: "2026-07-18",
-        customerSupplied: false,
-        comments: "Complete.",
-        complete: true,
-      },
-    ],
-    notes: [
-      {
-        id: "n-2",
-        date: "2026-07-20",
-        createdAt: "2026-07-20T09:25:00",
-        text: "Kitting complete. Job released to SMT line 2.",
-      },
-    ],
-  },
-  {
-    id: "job-24602",
-    division: "Commercial",
-    customer: "MedTech Instruments",
-    jobNumber: "24602",
-    ksid: "KS-11801",
-    pnName: "SENS-901 Main PCB",
-    pn: "SENS-901",
-    rev: "A",
-    quantity: "2",
-    projectType: "Assembly Only",
-    contact: "Priya Nair",
-    dueDate: "2026-08-10",
-    customerDueDate: "2026-08-08",
-    poNumber: "PO-99018",
-    quoteNumber: "Q-26055",
-    status: "Visual QC",
-    specialProcesses: ["Polymerics", "External Testing"],
-    otherSpecialProcess: "",
-    otherSpecialProcessTurnDays: 0,
-    polymericsOptions: ["Underfill"],
-    createdDate: "2026-07-17",
-    fabricationDockDate: "",
-    pcbDockDate: "",
-    pcbArrived: false,
-    fabricationTurnDays: 3,
-    assemblyTurnDays: 6,
-    polymericsTurnDays: 3,
-    externalTestingTurnDays: 4,
-    allPartsReceivedDate: "2026-07-18",
-    noShortageList: true,
-    acceptedPartials: false,
-    partialDeliveries: [],
-    smtDays: 2,
-    workflowCompleted: [
-      "project-creation",
-      "shortage-list",
-      "fabrication-dock",
-      "kitting",
-      "smt",
-    ],
-    shortages: [],
-    notes: [
-      {
-        id: "n-3",
-        date: "2026-07-20",
-        createdAt: "2026-07-20T13:40:00",
-        text: "TH assembly finished. Two boards moved to visual inspection.",
-      },
-    ],
-  },
-];
 
 const navItems: { id: View; label: string; icon: typeof LayoutDashboard }[] = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
@@ -2270,15 +2481,23 @@ export default function Home() {
   function updateJob(id: string, change: Partial<Job>) {
     setJobs((current) => {
       const previous = current.find((job) => job.id === id);
-      const textOnly = Object.keys(change).every((key) =>
+      const datedChange: Partial<Job> = {
+        ...change,
+        ...(change.status === "Complete" && previous?.status !== "Complete"
+          ? { completedDate: chicagoDateKey() }
+          : change.status && change.status !== "Complete" && previous?.status === "Complete"
+            ? { completedDate: "" }
+            : {}),
+      };
+      const textOnly = Object.keys(datedChange).every((key) =>
         ["pnName", "contact", "poNumber", "quoteNumber", "notes", "trackingInformation"].includes(key)
-        || (key === "shortages" && previous && change.shortages?.length === previous.shortages.length
-          && change.shortages.every((item, index) => {
+        || (key === "shortages" && previous && datedChange.shortages?.length === previous.shortages.length
+          && datedChange.shortages.every((item, index) => {
             const old = previous.shortages[index];
             return item.id === old.id && item.complete === old.complete
               && item.dueDate === old.dueDate && item.customerSupplied === old.customerSupplied;
           })));
-      const next = current.map((job) => job.id === id ? { ...job, ...change } : job);
+      const next = current.map((job) => job.id === id ? { ...job, ...datedChange } : job);
       return textOnly ? next : reconcileAssemblyStatuses(next);
     });
   }
@@ -2452,102 +2671,225 @@ export default function Home() {
     window.history.replaceState(null, "", window.location.pathname);
   }
 
-  function exportJobs() {
-    const rows = jobs.map((job) => ({
-      Division: job.division,
-      Customer: job.customer,
-      "Build Level": jobBuildLevel(job),
-      "Project Family": job.familyId ?? job.id,
-      "Job #": job.jobNumber,
-      KSID: job.ksid,
-      "PN Name": job.pnName,
-      PN: job.pn,
-      Rev: job.rev,
-      QTY: job.quantity,
-      "Project Type": job.projectType,
-      Contact: job.contact,
-      "Calculated Due Date": job.dueDate,
-      "Customer Due Date": job.customerDueDate,
-      "PO#": job.poNumber,
-      "Quote#": job.quoteNumber,
-      Status: job.status,
-      "Special Processes": job.specialProcesses.join("; "),
-      "Other Special Process": job.otherSpecialProcess,
-      "Other Special Process Turn Time": job.otherSpecialProcessTurnDays,
-      Polymerics: job.polymericsOptions.join("; "),
-      "Project Created": job.createdDate,
-      "PCB Dock Date": job.pcbDockDate,
-      "PCB Arrived": job.pcbArrived ? "Yes" : "No",
-      "Krypton Dock Date": kryptonDockDate(job),
-      "Fabrication Turn Time": job.fabricationTurnDays,
-      "Assembly Turn Time": job.assemblyTurnDays,
-      "Polymerics Turn Time": job.polymericsTurnDays,
-      "External Testing Turn Time": job.externalTestingTurnDays,
-      "SMT Days": job.smtDays,
-      "Open Shortages": job.shortages.filter((item) => !item.complete).length,
-      "Assembly Configuration":
-        assemblyRecipes.find((recipe) => recipe.id === job.assemblyRecipeId)
-          ?.name ?? "",
-      "Assembly Inputs": (job.assemblyRequirements ?? [])
-        .map(
-          (item) =>
-            `${item.quantityPerAssembly} × ${item.inputLevel} ${item.pn}${item.rev ? ` Rev ${item.rev}` : ""}`,
-        )
-        .join("; "),
-    }));
+  async function exportJobs() {
+    flushDeferredEdits();
     const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(
-      workbook,
-      XLSX.utils.json_to_sheet(rows),
-      "Jobs",
-    );
-    XLSX.writeFile(
-      workbook,
-      `Krypton-Solutions-OOR-Jobs-${chicagoDateKey()}.xlsx`,
-    );
-    notify("Excel workbook downloaded.");
+    const usedSheetNames = new Set<string>();
+    const safeSheetName = (requested: string) => {
+      const base = requested.replace(/[\\/?*\[\]:]/g, " ").replace(/\s+/g, " ").trim() || "Jobs";
+      let name = base.slice(0, 31);
+      let suffix = 2;
+      while (usedSheetNames.has(name.toLowerCase())) {
+        const ending = ` ${suffix++}`;
+        name = `${base.slice(0, 31 - ending.length)}${ending}`;
+      }
+      usedSheetNames.add(name.toLowerCase());
+      return name;
+    };
+    const excelDate = (value: string) =>
+      value ? new Date(`${value}T12:00:00`) : "";
+    const latestNote = (job: Job) =>
+      [...job.notes].sort((a, b) =>
+        `${b.date}${b.createdAt}`.localeCompare(`${a.date}${a.createdAt}`),
+      )[0];
+    const specialNotes = (job: Job) => {
+      const notes: string[] = [];
+      const processes = orderedSpecialProcesses(job).map((process) =>
+        specialProcessLabel(job, process),
+      );
+      if (processes.length) notes.push(`Special processes: ${processes.join(", ")}`);
+      if (!job.noShortageList && !job.shortages.length && !job.workflowCompleted.includes("shortage-list")) {
+        notes.push("Shortage list has not been pulled");
+      }
+      const pending = job.shortages.filter((item) => !item.complete);
+      const undated = pending.filter((item) => !item.dueDate);
+      if (undated.length) {
+        notes.push(`Missing shortage dates: ${undated.map((item) => item.pnNumber || item.kspNumber || "Unnamed item").join(", ")}`);
+      }
+      const longestDate = latestDate(pending.map((item) => item.dueDate));
+      if (longestDate) {
+        const items = pending
+          .filter((item) => item.dueDate === longestDate)
+          .map((item) => item.pnNumber || item.kspNumber || "Unnamed item");
+        notes.push(`Longest shortage lead: ${items.join(", ")} due ${shortageReportDate(longestDate)}`);
+      }
+      if (jobBuildLevel(job) === "PCBA") {
+        if (!job.pcbDockDate) notes.push("PCB Dock Date is not set");
+        else if (!job.workflowCompleted.includes("fabrication-dock")) {
+          notes.push("PCB Dock Date has not been confirmed");
+        }
+      }
+      return notes.join("\n");
+    };
+    const groups = new Map<string, { label: string; jobs: Job[] }>();
+    jobs.filter((job) => job.status !== "Complete").forEach((job) => {
+      const folder = customerOrganizationFolders.find(
+        (item) =>
+          item.division === job.division &&
+          item.customers.some(
+            (customer) => customer.trim().toLowerCase() === job.customer.trim().toLowerCase(),
+          ),
+      );
+      const key = folder ? `folder:${folder.id}` : `customer:${job.division}:${job.customer.trim().toLowerCase()}`;
+      const group = groups.get(key) ?? { label: folder?.name ?? job.customer, jobs: [] };
+      group.jobs.push(job);
+      groups.set(key, group);
+    });
+    [...groups.values()]
+      .sort((a, b) => a.label.localeCompare(b.label))
+      .forEach((group) => {
+        const rows = group.jobs
+          .sort((a, b) => a.jobNumber.localeCompare(b.jobNumber, undefined, { numeric: true }))
+          .map((job) => ({
+            "Customer Name": job.customer,
+            "Job#": job.jobNumber,
+            KSID: job.ksid,
+            "PN Name": job.pnName,
+            "PN and Rev": [job.pn, job.rev ? `Rev ${job.rev}` : ""].filter(Boolean).join(" "),
+            "Project Created": excelDate(job.createdDate),
+            "PO#": job.poNumber,
+            "Quote#": job.quoteNumber,
+            "Current Status of Job": job.status,
+            "Latest Note": latestNote(job)?.text ?? "",
+            "Krypton Dock Date": excelDate(jobKryptonDockDate(job)),
+            "Special Notes": specialNotes(job),
+          }));
+        const sheet = XLSX.utils.json_to_sheet(rows, {
+          header: [
+            "Customer Name", "Job#", "KSID", "PN Name", "PN and Rev",
+            "Project Created", "PO#", "Quote#", "Current Status of Job",
+            "Latest Note", "Krypton Dock Date", "Special Notes",
+          ],
+          cellDates: true,
+        });
+        sheet["!cols"] = [
+          { wch: 24 }, { wch: 14 }, { wch: 16 }, { wch: 28 }, { wch: 26 },
+          { wch: 16 }, { wch: 18 }, { wch: 18 }, { wch: 24 }, { wch: 48 },
+          { wch: 18 }, { wch: 58 },
+        ];
+        sheet["!autofilter"] = { ref: sheet["!ref"]! };
+        XLSX.utils.book_append_sheet(workbook, sheet, safeSheetName(group.label));
+      });
+
+    const completedJobs = jobs
+      .filter((job) => job.status === "Complete")
+      .sort((a, b) => a.customer.localeCompare(b.customer) || a.jobNumber.localeCompare(b.jobNumber, undefined, { numeric: true }));
+    const completedRows = completedJobs.map((job) => {
+      const note = latestNote(job);
+      const dockDate = jobKryptonDockDate(job);
+      const completionDate = job.completedDate || note?.date || chicagoDateKey();
+      const deliveryResult = !dockDate
+        ? "Not Set"
+        : completionDate < dockDate
+          ? "Early"
+          : completionDate === dockDate
+            ? "On Time"
+            : "Past Due";
+      return [
+        job.customer,
+        job.jobNumber,
+        job.ksid,
+        job.pnName,
+        [job.pn, job.rev ? `Rev ${job.rev}` : ""].filter(Boolean).join(" "),
+        excelDate(job.createdDate),
+        excelDate(dockDate),
+        deliveryResult,
+        "",
+        excelDate(completionDate),
+      ];
+    });
+    const completedSheet = XLSX.utils.aoa_to_sheet([
+      [
+        "Customer Name", "Job #", "KSID", "PN Name", "PN and Rev",
+        "Project Created", "Krypton Due Date", "Delivered On Time?",
+        "Validation Override (Past Due Only)", "Completion Date (calculation)",
+        "", "Delivery Result", "Count",
+      ],
+      ...completedRows,
+    ], { cellDates: true });
+    const completedLastRow = Math.max(2, completedRows.length + 1);
+    for (let row = 2; row <= completedRows.length + 1; row += 1) {
+      completedSheet[`H${row}`] = {
+        t: "s",
+        v: completedRows[row - 2][7],
+        f: `IF(G${row}="","Not Set",IF(I${row}="Job was completed on time","On Time",IF(J${row}<G${row},"Early",IF(J${row}=G${row},"On Time","Past Due"))))`,
+      } as any;
+    }
+    completedSheet.L1 = { t: "s", v: "Delivery Result" };
+    completedSheet.M1 = { t: "s", v: "Count" };
+    ["Early", "On Time", "Past Due"].forEach((label, index) => {
+      const row = index + 2;
+      completedSheet[`L${row}`] = { t: "s", v: label };
+      completedSheet[`M${row}`] = {
+        t: "n",
+        v: completedRows.filter((item) => item[7] === label).length,
+        f: `COUNTIF(H2:H${completedLastRow},"${label}")`,
+      } as any;
+    });
+    completedSheet["!ref"] = `A1:M${Math.max(completedRows.length + 1, 4)}`;
+    completedSheet["!cols"] = [
+      { wch: 24 }, { wch: 14 }, { wch: 16 }, { wch: 28 }, { wch: 26 },
+      { wch: 16 }, { wch: 18 }, { wch: 19 }, { wch: 36 }, { wch: 14, hidden: true },
+      { wch: 3 }, { wch: 18 }, { wch: 10 },
+    ];
+    completedSheet["!autofilter"] = { ref: `A1:I${completedLastRow}` };
+    XLSX.utils.book_append_sheet(workbook, completedSheet, safeSheetName("Completed Jobs"));
+    (workbook as any).Workbook = {
+      ...((workbook as any).Workbook ?? {}),
+      CalcPr: { calcMode: "auto", fullCalcOnLoad: "1", forceFullCalc: "1" },
+    };
+
+    try {
+      const saved = await downloadWrappedWorkbook(
+        workbook,
+        `Krypton-Solutions-OOR-Jobs-${chicagoDateKey()}.xlsx`,
+        { completedJobsChart: true },
+      );
+      notify(saved ? "Excel workbook saved." : "Excel export canceled.");
+    } catch {
+      notify("The Excel workbook could not be saved. Please try again.");
+    }
   }
 
-  function exportCompleteBackup() {
+  async function exportCompleteBackup() {
+    flushDeferredEdits();
     const workbook = XLSX.utils.book_new();
     const backupRows = [
-      {
-        "Record Type": "Backup Info",
-        "Record ID": "Krypton Solutions OOR",
-        Payload: JSON.stringify({
+      ...backupWorkbookRows(
+        "Backup Info",
+        "Krypton Solutions OOR",
+        {
           format: "krypton-solutions-oor-backup",
-          version: 1,
+          version: 2,
           exportedAt: new Date().toISOString(),
-        }),
-      },
-      ...jobs.map((job) => ({
-        "Record Type": "Job",
-        "Record ID": job.id,
-        Payload: JSON.stringify(job),
-      })),
-      ...assemblyRecipes.map((recipe) => ({
-        "Record Type": "Assembly Recipe",
-        "Record ID": recipe.id,
-        Payload: JSON.stringify(recipe),
-      })),
-      ...customerOrganizationFolders.map((folder) => ({
-        "Record Type": "Customer Organization Folder",
-        "Record ID": folder.id,
-        Payload: JSON.stringify(folder),
-      })),
-      {
-        "Record Type": "Weekly Actions",
-        "Record ID": weeklyActions.current.weekStart,
-        Payload: JSON.stringify(weeklyActions),
-      },
-      {
-        "Record Type": "Meeting Notes",
-        "Record ID": "All Meeting Notes",
-        Payload: JSON.stringify(meetingNotes),
-      },
+        },
+      ),
+      ...jobs.flatMap((job) => backupWorkbookRows("Job", job.id, job)),
+      ...assemblyRecipes.flatMap((recipe) =>
+        backupWorkbookRows("Assembly Recipe", recipe.id, recipe),
+      ),
+      ...customerOrganizationFolders.flatMap((folder) =>
+        backupWorkbookRows("Customer Organization Folder", folder.id, folder),
+      ),
+      ...backupWorkbookRows(
+        "Weekly Actions",
+        weeklyActions.current.weekStart,
+        weeklyActions,
+      ),
+      ...backupWorkbookRows(
+        "Meeting Notes",
+        "All Meeting Notes",
+        meetingNotes,
+      ),
     ];
     const backupSheet = XLSX.utils.json_to_sheet(backupRows);
-    backupSheet["!cols"] = [{ wch: 20 }, { wch: 28 }, { wch: 100 }];
+    backupSheet["!cols"] = [
+      { wch: 30 },
+      { wch: 28 },
+      { wch: 12 },
+      { wch: 12 },
+      { wch: 100 },
+    ];
     XLSX.utils.book_append_sheet(workbook, backupSheet, "Complete Backup");
 
     const summarySheet = XLSX.utils.aoa_to_sheet([
@@ -2558,6 +2900,7 @@ export default function Home() {
       ["Customer Organization Folders", customerOrganizationFolders.length],
       ["Weekly Action Archives", weeklyActions.archives.length],
       ["Meeting Notes", meetingNotes.length],
+      ["Backup Format", "Version 2 - oversized records are split safely across rows"],
       [],
       [
         "Important",
@@ -2566,11 +2909,25 @@ export default function Home() {
     ]);
     summarySheet["!cols"] = [{ wch: 28 }, { wch: 100 }];
     XLSX.utils.book_append_sheet(workbook, summarySheet, "Read Me");
-    XLSX.writeFile(
-      workbook,
-      `Krypton-Solutions-OOR-Complete-Backup-${chicagoDateKey()}.xlsx`,
-    );
-    notify("Complete Excel backup downloaded.");
+    try {
+      const saved = await downloadWrappedWorkbook(
+        workbook,
+        `Krypton-Solutions-OOR-Complete-Backup-${chicagoDateKey()}.xlsx`,
+        { nativeCommand: "save_backup_file" },
+      );
+      if (typeof saved === "string") {
+        notify(`Complete backup saved to ${saved}`);
+      } else {
+        notify(saved ? "Complete Excel backup downloaded." : "Backup export canceled.");
+      }
+    } catch (error) {
+      const details = typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "Unknown Windows save error.";
+      notify(`The complete backup could not be saved: ${details}`);
+    }
   }
 
   async function importCompleteBackup(event: ChangeEvent<HTMLInputElement>) {
@@ -2584,10 +2941,7 @@ export default function Home() {
       const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
         defval: "",
       });
-      const parsed = rows.map((row) => ({
-        type: String(row["Record Type"] ?? ""),
-        payload: String(row.Payload ?? ""),
-      }));
+      const parsed = assembleBackupRecords(rows);
       const infoRow = parsed.find((row) => row.type === "Backup Info");
       const info = infoRow ? JSON.parse(infoRow.payload) : null;
       if (info?.format !== "krypton-solutions-oor-backup") {
@@ -2927,7 +3281,7 @@ export default function Home() {
           <div>
             <p className="eyebrow">Krypton Solutions OOR</p>
             <h1>{title}</h1>
-            <p className="date-line">Version 74.2 · {dateLabel(chicagoDateKey())}</p>
+            <p className="date-line">Version 83 · {dateLabel(chicagoDateKey())}</p>
           </div>
           <div className="topbar-actions">
             {(activeView === "commercial" || activeView === "aerospace") && (
@@ -2956,7 +3310,7 @@ export default function Home() {
             metrics={metrics}
             onOpen={openJobTab}
             onView={setActiveView}
-            onShortageReport={() => downloadShortageListReport(jobs)}
+            onWeeklyReport={() => downloadWeeklyReport(jobs)}
           />
         )}
         {(activeView === "commercial" || activeView === "aerospace") && (
@@ -3074,13 +3428,15 @@ function shortageReportDate(value: string) {
   return match ? `${match[2]}/${match[3]}/${match[1]}` : "Not Set";
 }
 
-function downloadShortageListReport(jobs: Job[]) {
+function downloadWeeklyReport(jobs: Job[]) {
   const today = chicagoDateKey();
   const date = new Date(`${today}T12:00:00Z`);
   const day = date.getUTCDay();
   date.setUTCDate(date.getUTCDate() + (day === 0 ? 0 : 7 - day));
   const weekEnd = dateKey(date);
-  const openJobs = jobs.filter((job) => job.status !== "Complete");
+  const openJobs = jobs.filter(
+    (job) => job.status !== "Complete" && !job.excludeFromFollowUps,
+  );
   const workbook = XLSX.utils.book_new();
 
   function makeRow(job: Job, shortages: ShortageItem[], note = "") {
@@ -3173,7 +3529,59 @@ function downloadShortageListReport(jobs: Job[]) {
   needsSheet["!autofilter"] = { ref: needsSheet["!ref"]! };
   needsSheet["!rows"] = needsRows.map(() => ({ hpt: 32 }));
   XLSX.utils.book_append_sheet(workbook, needsSheet, "Need Shortage Report");
-  downloadWrappedWorkbook(workbook, `Krypton-OOR-Shortage-List-Report-${today}.xlsx`);
+
+  const onScheduleColumns = [
+    "Customer Name",
+    "Job #",
+    "KSID",
+    "PN Name",
+    "PN and Rev",
+    "Project Creation Date",
+    "Has Shortage Been Pulled",
+    "PCB Dock Date Confirmed",
+    "Krypton Dock Date",
+  ];
+  const onScheduleJobs = openJobs
+    .filter((job) => {
+      const dockDate = jobKryptonDockDate(job);
+      return !dockDate || dockDate >= today;
+    })
+    .sort((a, b) =>
+      (jobKryptonDockDate(a) || "9999-12-31").localeCompare(
+        jobKryptonDockDate(b) || "9999-12-31",
+      ) || a.customer.localeCompare(b.customer) ||
+      a.jobNumber.localeCompare(b.jobNumber, undefined, { numeric: true }),
+    );
+  const onScheduleRows = [
+    onScheduleColumns,
+    ...onScheduleJobs.map((job) => [
+      job.customer,
+      job.jobNumber,
+      job.ksid,
+      job.pnName,
+      [job.pn, job.rev ? `Rev ${job.rev}` : ""].filter(Boolean).join(" "),
+      shortageReportDate(job.createdDate),
+      job.noShortageList
+        ? "Waived"
+        : job.shortages.length > 0 || job.workflowCompleted.includes("shortage-list")
+          ? "Yes"
+          : "No",
+      jobBuildLevel(job) === "PCBA"
+        ? job.workflowCompleted.includes("fabrication-dock")
+          ? "Yes"
+          : "No"
+        : "Not Applicable",
+      shortageReportDate(jobKryptonDockDate(job)),
+    ]),
+  ];
+  const onScheduleSheet = XLSX.utils.aoa_to_sheet(onScheduleRows);
+  onScheduleSheet["!cols"] = [
+    { wch: 26 }, { wch: 17 }, { wch: 17 }, { wch: 30 }, { wch: 30 },
+    { wch: 22 }, { wch: 28 }, { wch: 28 }, { wch: 22 },
+  ];
+  onScheduleSheet["!autofilter"] = { ref: onScheduleSheet["!ref"]! };
+  XLSX.utils.book_append_sheet(workbook, onScheduleSheet, "On Schedule Builds");
+  downloadWrappedWorkbook(workbook, `Krypton-OOR-Weekly-Report-${today}.xlsx`);
 }
 
 function Overview({
@@ -3181,7 +3589,7 @@ function Overview({
   metrics,
   onOpen,
   onView,
-  onShortageReport,
+  onWeeklyReport,
 }: {
   jobs: Job[];
   metrics: {
@@ -3192,7 +3600,7 @@ function Overview({
   };
   onOpen: (id: string) => void;
   onView: (view: View) => void;
-  onShortageReport: () => void;
+  onWeeklyReport: () => void;
 }) {
   const cards = [
     {
@@ -3236,8 +3644,8 @@ function Overview({
         })}
       </div>
       <div className="panel" style={{ padding: 16 }}>
-        <button className="button primary" type="button" onClick={onShortageReport}>
-          <Download size={17} /> Shortage List Report
+        <button className="button primary" type="button" onClick={onWeeklyReport}>
+          <Download size={17} /> Weekly Report
         </button>
       </div>
       <div className="manufacturing-overview">
@@ -3357,6 +3765,7 @@ function DivisionView({
   const [jobSearch, setJobSearch] = useState("");
   const [showJobExcelFormat, setShowJobExcelFormat] = useState(false);
   const [selectedJobExcelIds, setSelectedJobExcelIds] = useState<string[]>([]);
+  const [jobExcelSearch, setJobExcelSearch] = useState("");
   const [showNoFollowUps, setShowNoFollowUps] = useState(false);
   const [noFollowUpIds, setNoFollowUpIds] = useState<string[]>([]);
   const [noFollowUpSearch, setNoFollowUpSearch] = useState("");
@@ -3364,24 +3773,34 @@ function DivisionView({
   const customerJobs = customer
     ? jobs.filter((job) => job.customer === customer)
     : [];
+  const activeCustomerJobs = customerJobs.filter(
+    (job) => job.status !== "Complete",
+  );
+  const normalizedJobExcelSearch = jobExcelSearch.trim().toLowerCase();
+  const jobExcelMatches = activeCustomerJobs.filter((job) =>
+    !normalizedJobExcelSearch ||
+    [job.jobNumber, job.ksid, job.pnName, job.pn, job.rev, job.poNumber]
+      .some((value) => value.toLowerCase().includes(normalizedJobExcelSearch)),
+  );
 
   function openJobExcelFormat() {
     if (!customer) {
       notify("Select a customer sub-category before using Job Excel Format.");
       return;
     }
-    if (!customerJobs.length) {
-      notify(`There are no jobs in ${customer} to copy.`);
+    if (!activeCustomerJobs.length) {
+      notify(`There are no active jobs in ${customer} to copy.`);
       return;
     }
-    setSelectedJobExcelIds(customerJobs.map((job) => job.id));
+    setSelectedJobExcelIds(activeCustomerJobs.map((job) => job.id));
+    setJobExcelSearch("");
     setShowJobExcelFormat(true);
   }
 
   function openNoFollowUps() {
     if (!customer) return;
     setNoFollowUpIds(
-      customerJobs
+      activeCustomerJobs
         .filter((job) => job.excludeFromFollowUps)
         .map((job) => job.id),
     );
@@ -3390,7 +3809,7 @@ function DivisionView({
   }
 
   function saveNoFollowUps() {
-    customerJobs.forEach((job) =>
+    activeCustomerJobs.forEach((job) =>
       onUpdateJob(job.id, {
         excludeFromFollowUps: noFollowUpIds.includes(job.id),
       }),
@@ -3406,7 +3825,7 @@ function DivisionView({
   }
 
   async function copyJobExcelFormat() {
-    const selectedJobs = customerJobs
+    const selectedJobs = activeCustomerJobs
       .filter((job) => selectedJobExcelIds.includes(job.id))
       .sort((a, b) =>
         a.jobNumber.localeCompare(b.jobNumber, undefined, { numeric: true }),
@@ -3427,7 +3846,7 @@ function DivisionView({
         REV: job.rev,
         QTY: job.quantity,
         "Level/Type": job.buildLevel || job.projectType,
-        "Due Date": dateLabel(effectiveDueDate(job)),
+        "Krypton Dock Date": dateLabel(jobKryptonDockDate(job)),
         "Recent Note": latestNote?.text.replace(/\s+/g, " ").trim() ?? "",
       };
     });
@@ -3439,7 +3858,7 @@ function DivisionView({
       "REV",
       "QTY",
       "Level/Type",
-      "Due Date",
+      "Krypton Dock Date",
       "Recent Note",
     ] as const;
     const escapeCell = (value: string) =>
@@ -3612,9 +4031,9 @@ function DivisionView({
           {customer && (
             <button className="button secondary" onClick={openNoFollowUps}>
               <Bell size={17} /> No Follow Ups
-              {customerJobs.some((job) => job.excludeFromFollowUps) && (
+              {activeCustomerJobs.some((job) => job.excludeFromFollowUps) && (
                 <span className="button-count">
-                  {customerJobs.filter((job) => job.excludeFromFollowUps).length}
+                  {activeCustomerJobs.filter((job) => job.excludeFromFollowUps).length}
                 </span>
               )}
             </button>
@@ -3700,6 +4119,7 @@ function DivisionView({
               <em>{completed.length}</em>
             </summary>
             <div className="completed-jobs-content">
+              <p>Completed jobs are kept in this section and excluded from Job Excel Format.</p>
               <JobTable jobs={completed} onOpen={onOpen} />
             </div>
           </details>
@@ -3734,11 +4154,23 @@ function DivisionView({
               </button>
             </div>
             <div className="job-excel-format-controls">
+              <label className="job-excel-format-search">
+                <Search size={15} />
+                <BufferedInput
+                  value={jobExcelSearch}
+                  onChange={(event) => setJobExcelSearch(event.target.value)}
+                  placeholder="Search Job#, KSID, PN, Rev, or PO#"
+                  aria-label="Search Job Excel Format"
+                />
+              </label>
               <button
                 type="button"
                 className="button small secondary"
                 onClick={() =>
-                  setSelectedJobExcelIds(customerJobs.map((job) => job.id))
+                  setSelectedJobExcelIds((current) => Array.from(new Set([
+                    ...current,
+                    ...jobExcelMatches.map((job) => job.id),
+                  ])))
                 }
               >
                 Select all
@@ -3751,11 +4183,11 @@ function DivisionView({
                 Clear all
               </button>
               <span>
-                {selectedJobExcelIds.length} of {customerJobs.length} selected
+                {selectedJobExcelIds.length} selected · {jobExcelMatches.length} shown
               </span>
             </div>
             <div className="job-excel-format-list">
-              {[...customerJobs]
+              {[...jobExcelMatches]
                 .sort((a, b) =>
                   a.jobNumber.localeCompare(b.jobNumber, undefined, {
                     numeric: true,
@@ -3838,7 +4270,7 @@ function DivisionView({
               <button
                 type="button"
                 className="button small secondary"
-                onClick={() => setNoFollowUpIds(customerJobs.map((job) => job.id))}
+                onClick={() => setNoFollowUpIds(activeCustomerJobs.map((job) => job.id))}
               >
                 SELECT ALL
               </button>
@@ -3859,7 +4291,7 @@ function DivisionView({
               </label>
             </div>
             <div className="no-follow-ups-list">
-              {customerJobs
+              {activeCustomerJobs
                 .filter((job) =>
                   job.jobNumber
                     .toLowerCase()
@@ -4503,7 +4935,7 @@ function JobTable({
         <span>PO#</span>
         <span>Level / Type</span>
         <span>Status</span>
-        <span>Due date</span>
+        <span>Krypton Dock</span>
         <span />
       </div>
       {jobs.map((job) => (
@@ -4535,12 +4967,10 @@ function JobTable({
             </em>
           </span>
           <span
-            className={daysUntil(effectiveDueDate(job)) <= 3 ? "urgent" : ""}
+            className={daysUntil(jobKryptonDockDate(job)) <= 3 ? "urgent" : ""}
           >
-            <strong>{dateLabel(effectiveDueDate(job))}</strong>
-            <small>
-              {job.customerDueDate ? "Customer due" : dueCopy(job.dueDate)}
-            </small>
+            <strong>{dateLabel(jobKryptonDockDate(job))}</strong>
+            <small>Krypton Dock Date</small>
           </span>
           <ChevronRight size={17} />
         </button>
@@ -4891,6 +5321,22 @@ function ShortageEditor({
         : job.workflowCompleted.filter((item) => item !== "shortage-list"),
     });
   }
+  function removeAllItems() {
+    if (!job.shortages.length) return;
+    if (!window.confirm(
+      `Delete all ${job.shortages.length} shortage components from Job #${job.jobNumber}? This cannot be undone.`,
+    )) return;
+    onUpdate({
+      shortages: [],
+      noShortageList: false,
+      allPartsReceivedDate: "",
+      status: job.status === "Kitting" ? "Waiting on Parts" : job.status,
+      workflowCompleted: job.workflowCompleted.filter(
+        (item) => item !== "shortage-list",
+      ),
+    });
+    notify("All shortage components deleted.");
+  }
   return (
     <section className="panel shortage-editor">
       <div className="panel-header">
@@ -4943,9 +5389,19 @@ function ShortageEditor({
                 <span>{longestLeadItems.map((item) => item.pnNumber || item.kspNumber).join(", ")} · {dateLabel(longestShortageDate)} · PCB Dock {dateLabel(job.pcbDockDate)} · Krypton Dock {dateLabel(kryptonDockDate(job))}</span>
               ) : <span>No dated open component lead time.</span>}
             </div>
-            <button className="button secondary small" type="button" onClick={copyCustomerTable}>
-              <Copy size={15} /> Copy Customer Table
-            </button>
+            <div className="shortage-summary-actions">
+              <button className="button secondary small" type="button" onClick={copyCustomerTable}>
+                <Copy size={15} /> Copy Customer Table
+              </button>
+              <button
+                className="button danger-button small"
+                type="button"
+                onClick={removeAllItems}
+                disabled={!job.shortages.length}
+              >
+                <Trash2 size={15} /> Delete All Components
+              </button>
+            </div>
           </div>
           <form className="shortage-add" onSubmit={add}>
             <label>
@@ -6799,6 +7255,52 @@ type OcrWord = {
   height: number;
 };
 
+type BookingOcrZone =
+  | "jobMatchId"
+  | "division"
+  | "jobNumberId"
+  | "ksid"
+  | "customer"
+  | "contact"
+  | "projectType"
+  | "quantity"
+  | "projectName"
+  | "projectPartNumber"
+  | "rev"
+  | "poNumber"
+  | "quoteNumber"
+  | "customerDueDate"
+  | "fabricationTurnDays"
+  | "assemblyTurnDays";
+
+type BookingOcrZones = Partial<Record<BookingOcrZone, string>>;
+
+const bookingOcrZoneDefinitions: Array<{
+  field: BookingOcrZone;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  whitelist?: string;
+}> = [
+  { field: "jobMatchId", left: 0.913, right: 0.998, top: 0, bottom: 0.079, whitelist: "0123456789" },
+  { field: "division", left: 0.38, right: 0.79, top: 0, bottom: 0.079 },
+  { field: "jobNumberId", left: 0.008, right: 0.079, top: 0.209, bottom: 0.258, whitelist: "0123456789" },
+  { field: "ksid", left: 0.008, right: 0.098, top: 0.337, bottom: 0.386, whitelist: "0123456789" },
+  { field: "customer", left: 0.11, right: 0.317, top: 0.337, bottom: 0.386 },
+  { field: "contact", left: 0.331, right: 0.55, top: 0.337, bottom: 0.386 },
+  { field: "projectType", left: 0.801, right: 0.985, top: 0.309, bottom: 0.382 },
+  { field: "quantity", left: 0.008, right: 0.098, top: 0.45, bottom: 0.499, whitelist: "0123456789" },
+  { field: "projectName", left: 0.331, right: 0.55, top: 0.45, bottom: 0.499 },
+  { field: "projectPartNumber", left: 0.557, right: 0.714, top: 0.45, bottom: 0.499 },
+  { field: "rev", left: 0.723, right: 0.773, top: 0.45, bottom: 0.499, whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-" },
+  { field: "poNumber", left: 0.01, right: 0.112, top: 0.684, bottom: 0.722, whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._/" },
+  { field: "quoteNumber", left: 0.119, right: 0.168, top: 0.684, bottom: 0.722, whitelist: "0123456789" },
+  { field: "customerDueDate", left: 0.802, right: 0.985, top: 0.684, bottom: 0.755, whitelist: "0123456789/:AMPamp " },
+  { field: "fabricationTurnDays", left: 0.802, right: 0.895, top: 0.928, bottom: 0.995, whitelist: "0123456789" },
+  { field: "assemblyTurnDays", left: 0.898, right: 0.995, top: 0.928, bottom: 0.995, whitelist: "0123456789" },
+];
+
 function wordsFromTsv(tsv: string) {
   return tsv
     .split(/\r?\n/)
@@ -6815,6 +7317,140 @@ function wordsFromTsv(tsv: string) {
       } satisfies OcrWord;
     })
     .filter((word): word is OcrWord => Boolean(word));
+}
+
+function ocrPageSize(tsv: string) {
+  const page = tsv
+    .split(/\r?\n/)
+    .slice(1)
+    .map((line) => line.split("\t"))
+    .find((cells) => cells[0] === "1");
+  return {
+    width: Number(page?.[8]) || 0,
+    height: Number(page?.[9]) || 0,
+  };
+}
+
+function parseKryptonBookingScreenshot(
+  tsv: string,
+  text: string,
+  targeted: BookingOcrZones = {},
+): Partial<JobDraft> & { division?: Division } {
+  const words = wordsFromTsv(tsv);
+  const page = ocrPageSize(tsv);
+  if (!page.width || !page.height || page.width / page.height < 2.4) return {};
+  const normalizedText = normalizeHeading(text);
+  if (
+    !normalizedText.includes("pcbturntime") &&
+    !normalizedText.includes("customerduedatefinal") &&
+    !normalizedText.includes("jobmatchid")
+  ) {
+    return {};
+  }
+  const zone = (
+    left: number,
+    right: number,
+    top: number,
+    bottom: number,
+  ) =>
+    words
+      .filter((word) => {
+        const x = (word.left + word.width / 2) / page.width;
+        const y = (word.top + word.height / 2) / page.height;
+        return x >= left && x <= right && y >= top && y <= bottom;
+      })
+      .sort((a, b) => a.top - b.top || a.left - b.left)
+      .map((word) => word.text)
+      .join(" ")
+      .replace(/[|{}\[\]()]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const targetedValue = (field: BookingOcrZone) =>
+    cleanImportedCell(targeted[field] ?? "")
+      .replace(/^[|\s]+|[|\s]+$/g, "")
+      .trim();
+  const identifier = (value: string) => value.match(/\d{5,}/)?.[0] ?? "";
+  const jobMatchId =
+    identifier(targetedValue("jobMatchId")) ||
+    identifier(zone(0.88, 1, 0, 0.09)) ||
+    text.match(/\bJob\s*Match\s*ID\s*[:#-]?\s*(\d{5,})\b/i)?.[1] ||
+    "";
+  const jobNumberId =
+    identifier(targetedValue("jobNumberId")) ||
+    identifier(zone(0, 0.105, 0.19, 0.285));
+  const jobNumber =
+    jobMatchId && jobNumberId && jobMatchId !== jobNumberId
+      ? `${jobMatchId} - Child Job`
+      : jobMatchId || jobNumberId;
+  const rawProjectName =
+    targetedValue("projectName") ||
+    cleanImportedCell(zone(0.325, 0.55, 0.43, 0.52));
+  const namePartMatch = rawProjectName.match(
+    /^(.+?)\s+Rev\s+([A-Z0-9.-]{1,8})\s*$/i,
+  );
+  const projectName = namePartMatch && plausiblePn(namePartMatch[1])
+    ? `${namePartMatch[1].toUpperCase()} Rev ${namePartMatch[2].toUpperCase()}`
+    : rawProjectName;
+  const projectPartNumber =
+    firstPlausibleOcrValue(
+      [targetedValue("projectPartNumber"), zone(0.55, 0.715, 0.43, 0.52), namePartMatch?.[1]],
+      plausiblePn,
+    );
+  const rev = firstPlausibleOcrValue(
+    [
+      targetedValue("rev").replace(/^Cc$/i, "C"),
+      cleanImportedCell(zone(0.715, 0.78, 0.43, 0.52)).match(/\b[A-Z0-9.-]{1,8}\b/i)?.[0],
+      namePartMatch?.[2],
+    ],
+    plausibleRev,
+  ).toUpperCase();
+  const projectTypeValue =
+    targetedValue("projectType") || zone(0.785, 1, 0.285, 0.41);
+  const projectType = projectTypes.find((type) =>
+    normalizeHeading(projectTypeValue).includes(normalizeHeading(type)),
+  );
+  const customerDueDate = normalizeUploadedDate(
+    targetedValue("customerDueDate") || zone(0.785, 1, 0.665, 0.77),
+  );
+  const pcbTurnTime =
+    targetedValue("fabricationTurnDays").match(/\d+/)?.[0] ??
+    text.match(/\bPCB\s*Turntime[\s\S]{0,120}?(\d+)\s*Days?\b/i)?.[1] ??
+    zone(0.785, 0.895, 0.905, 0.985).match(/\b\d+\b/)?.[0] ??
+    "";
+  const assemblyTurnTime =
+    targetedValue("assemblyTurnDays").match(/\d+/)?.[0] ??
+    zone(0.895, 1, 0.905, 0.985).match(/\b\d+\b/)?.[0] ??
+    "";
+  const divisionValue = targetedValue("division") || text;
+  const poNumber = (
+    targetedValue("poNumber") || cleanImportedCell(zone(0, 0.115, 0.665, 0.73))
+  ).replace(/(?<=[A-Za-z])[._](?=\d)/g, "-");
+  return {
+    division: /\baerospace\b/i.test(divisionValue)
+      ? "Aerospace"
+      : /\bcommercial\b/i.test(divisionValue)
+        ? "Commercial"
+        : undefined,
+    customer: targetedValue("customer") || cleanImportedCell(zone(0.1, 0.325, 0.325, 0.39)),
+    jobNumber,
+    ksid: cleanImportedKsid(targetedValue("ksid") || zone(0, 0.105, 0.325, 0.39)),
+    pnName: projectName,
+    pn: projectPartNumber,
+    rev,
+    quantity:
+      targetedValue("quantity").match(/\d+/)?.[0] ??
+      zone(0, 0.105, 0.43, 0.52).match(/\b\d+\b/)?.[0] ??
+      "",
+    projectType: projectType ?? "",
+    contact: targetedValue("contact") || cleanImportedCell(zone(0.325, 0.55, 0.325, 0.39)),
+    customerDueDate,
+    poNumber,
+    quoteNumber:
+      targetedValue("quoteNumber").match(/\d+/)?.[0] ??
+      cleanImportedCell(zone(0.115, 0.17, 0.665, 0.73)),
+    fabricationTurnDays: pcbTurnTime,
+    assemblyTurnDays: assemblyTurnTime,
+  };
 }
 
 function parseLegacyRowsFromTsv(tsv: string) {
@@ -7306,6 +7942,7 @@ function parseProjectOcrTable(text: string): Partial<JobDraft> {
 async function recognizeScreenshotData(
   file: File,
   pageSegmentationMode?: import("tesseract.js").PSM | string,
+  includeSparseRecognition = false,
 ) {
   const tesseract = (
     await import("tesseract.js/dist/tesseract.esm.min.js")
@@ -7330,6 +7967,9 @@ async function recognizeScreenshotData(
 
   let image: File | HTMLCanvasElement = file;
   const greenBands: Array<{ top: number; bottom: number }> = [];
+  const bookingZoneCanvases: Partial<
+    Record<BookingOcrZone, HTMLCanvasElement>
+  > = {};
   if (typeof createImageBitmap === "function") {
     try {
       const bitmap = await createImageBitmap(file);
@@ -7342,6 +7982,92 @@ async function recognizeScreenshotData(
         context.imageSmoothingEnabled = true;
         context.imageSmoothingQuality = "high";
         context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        bookingOcrZoneDefinitions.forEach((definition) => {
+          const sourceX = Math.round(canvas.width * definition.left);
+          const sourceY = Math.round(canvas.height * definition.top);
+          const sourceWidth = Math.max(
+            1,
+            Math.round(canvas.width * (definition.right - definition.left)),
+          );
+          const sourceHeight = Math.max(
+            1,
+            Math.round(canvas.height * (definition.bottom - definition.top)),
+          );
+          const magnification = 2.5;
+          const padding = 24;
+          const crop = document.createElement("canvas");
+          crop.width = Math.round(sourceWidth * magnification) + padding * 2;
+          crop.height = Math.round(sourceHeight * magnification) + padding * 2;
+          const cropContext = crop.getContext("2d");
+          if (!cropContext) return;
+          cropContext.fillStyle = "#fff";
+          cropContext.fillRect(0, 0, crop.width, crop.height);
+          cropContext.imageSmoothingEnabled = true;
+          cropContext.imageSmoothingQuality = "high";
+          cropContext.drawImage(
+            canvas,
+            sourceX,
+            sourceY,
+            sourceWidth,
+            sourceHeight,
+            padding,
+            padding,
+            Math.round(sourceWidth * magnification),
+            Math.round(sourceHeight * magnification),
+          );
+          const cropData = cropContext.getImageData(
+            padding,
+            padding,
+            crop.width - padding * 2,
+            crop.height - padding * 2,
+          );
+          const histogram = new Array<number>(256).fill(0);
+          let luminanceTotal = 0;
+          for (let index = 0; index < cropData.data.length; index += 4) {
+            const luminance = Math.max(
+              0,
+              Math.min(
+                255,
+                Math.round(
+                  cropData.data[index] * 0.2126 +
+                    cropData.data[index + 1] * 0.7152 +
+                    cropData.data[index + 2] * 0.0722,
+                ),
+              ),
+            );
+            histogram[luminance] += 1;
+            luminanceTotal += luminance;
+          }
+          const pixelCount = Math.max(1, cropData.data.length / 4);
+          const percentile = (ratio: number) => {
+            const target = pixelCount * ratio;
+            let total = 0;
+            for (let value = 0; value < histogram.length; value += 1) {
+              total += histogram[value];
+              if (total >= target) return value;
+            }
+            return 255;
+          };
+          const low = percentile(0.01);
+          const high = Math.max(low + 1, percentile(0.99));
+          const invert = luminanceTotal / pixelCount < 105;
+          for (let index = 0; index < cropData.data.length; index += 4) {
+            const luminance =
+              cropData.data[index] * 0.2126 +
+              cropData.data[index + 1] * 0.7152 +
+              cropData.data[index + 2] * 0.0722;
+            const stretched = Math.max(
+              0,
+              Math.min(255, Math.round(((luminance - low) * 255) / (high - low))),
+            );
+            const grayscale = invert ? 255 - stretched : stretched;
+            cropData.data[index] = grayscale;
+            cropData.data[index + 1] = grayscale;
+            cropData.data[index + 2] = grayscale;
+          }
+          cropContext.putImageData(cropData, padding, padding);
+          bookingZoneCanvases[definition.field] = crop;
+        });
         const imageData = context.getImageData(
           0,
           0,
@@ -7353,6 +8079,7 @@ async function recognizeScreenshotData(
           (_, y) => {
             let colored = 0;
             let green = 0;
+            let dark = 0;
             let sampled = 0;
             const step = Math.max(1, Math.floor(canvas.width / 180));
             for (let x = 0; x < canvas.width; x += step) {
@@ -7362,7 +8089,10 @@ async function recognizeScreenshotData(
               const blue = imageData.data[offset + 2];
               const maximum = Math.max(red, channelGreen, blue);
               const minimum = Math.min(red, channelGreen, blue);
+              const luminance =
+                red * 0.2126 + channelGreen * 0.7152 + blue * 0.0722;
               if (maximum - minimum > 38 && maximum > 95) colored += 1;
+              if (luminance < 75) dark += 1;
               if (
                 channelGreen > 105 &&
                 channelGreen > red * 1.35 &&
@@ -7375,6 +8105,7 @@ async function recognizeScreenshotData(
             return {
               colored: colored / Math.max(1, sampled) > 0.16,
               green: green / Math.max(1, sampled) > 0.16,
+              dark: dark / Math.max(1, sampled) > 0.12,
             };
           },
         );
@@ -7401,17 +8132,22 @@ async function recognizeScreenshotData(
             const luminance =
               red * 0.2126 + channelGreen * 0.7152 + blue * 0.0722;
             const inColoredRow = coloredRows[y]?.colored;
+            const inDarkRow = coloredRows[y]?.dark;
             const isColoredBackground =
               maximum - minimum > 38 && maximum > 95;
             const isWhiteText =
               inColoredRow && minimum > 215 && maximum - minimum < 25;
-            const highContrast = isWhiteText
-              ? 0
-              : isColoredBackground
-                ? 255
-                : luminance >= 170
+            const highContrast = inDarkRow
+              ? luminance >= 145
+                ? 0
+                : 255
+              : isWhiteText
+                ? 0
+                : isColoredBackground
                   ? 255
-                  : 0;
+                  : luminance >= 170
+                    ? 255
+                    : 0;
             imageData.data[index] = highContrast;
             imageData.data[index + 1] = highContrast;
             imageData.data[index + 2] = highContrast;
@@ -7432,10 +8168,53 @@ async function recognizeScreenshotData(
       {},
       { text: true, tsv: true },
     );
+    let sparseText = "";
+    let sparseTsv = "";
+    if (includeSparseRecognition) {
+      await worker.setParameters({
+        tessedit_pageseg_mode:
+          tesseract.PSM.SPARSE_TEXT as import("tesseract.js").PSM,
+      });
+      const sparseResult = await worker.recognize(
+        image,
+        {},
+        { text: true, tsv: true },
+      );
+      sparseText = sparseResult.data.text;
+      sparseTsv = sparseResult.data.tsv ?? "";
+    }
+    const bookingZones: BookingOcrZones = {};
+    const bookingSignals = normalizeHeading(
+      `${result.data.text}\n${sparseText}`,
+    );
+    if (
+      bookingZoneCanvases.jobMatchId &&
+      (bookingSignals.includes("jobmatchid") ||
+        bookingSignals.includes("customerduedatefinal") ||
+        bookingSignals.includes("pcbturntime"))
+    ) {
+      for (const definition of bookingOcrZoneDefinitions) {
+        const crop = bookingZoneCanvases[definition.field];
+        if (!crop) continue;
+        await worker.setParameters({
+          tessedit_pageseg_mode:
+            tesseract.PSM.SINGLE_LINE as import("tesseract.js").PSM,
+          tessedit_char_whitelist: definition.whitelist ?? "",
+          preserve_interword_spaces: "1",
+        });
+        const zoneResult = await worker.recognize(crop, {}, { text: true });
+        bookingZones[definition.field] = zoneResult.data.text
+          .replace(/\s+/g, " ")
+          .trim();
+      }
+    }
     return {
       text: result.data.text,
       tsv: result.data.tsv ?? "",
+      sparseText,
+      sparseTsv,
       greenBands,
+      bookingZones,
     };
   } finally {
     await worker.terminate();
@@ -8992,8 +9771,9 @@ function NewJobModal({
   async function importProject(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
+    const isScreenshot = file.type.startsWith("image/");
     setScanState(
-      file.type.startsWith("image/")
+      isScreenshot
         ? "Scanning screenshot on this device…"
         : "Reading spreadsheet…",
     );
@@ -9005,9 +9785,15 @@ function NewJobModal({
         faiReport?: boolean;
         otherProcess?: boolean;
       } = {};
-      if (file.type.startsWith("image/")) {
-        const result = await recognizeScreenshotData(file);
+      if (isScreenshot) {
+        const result = await recognizeScreenshotData(file, undefined, true);
         const text = result.text;
+        const sparseText = result.sparseText || "";
+        const bookingScreen = parseKryptonBookingScreenshot(
+          result.sparseTsv || result.tsv,
+          `${text}\n${sparseText}`,
+          result.bookingZones,
+        );
         const tableRow =
           parseLegacyRowsFromTsv(result.tsv)[0]?.fields ??
           parseProjectOcrTable(text);
@@ -9020,7 +9806,7 @@ function NewJobModal({
           "Type",
         ]);
         const status = extractOcrValue(text, ["Status"]);
-        parsed = {
+        const genericParsed = {
           division: /aerospace/i.test(text)
             ? "Aerospace"
             : /commercial/i.test(text)
@@ -9135,6 +9921,14 @@ function NewJobModal({
               "Others Turn Time",
             ]).match(/\d+/)?.[0] ?? "",
         };
+        parsed = {
+          ...genericParsed,
+          ...Object.fromEntries(
+            Object.entries(bookingScreen).filter(
+              ([, value]) => value !== undefined && String(value).trim(),
+            ),
+          ),
+        };
       } else {
         const workbook = XLSX.read(await file.arrayBuffer(), {
           type: "array",
@@ -9147,7 +9941,12 @@ function NewJobModal({
         parsed = projectDraftFromRecord(rows[0] ?? {});
       }
       applyParsedFields(parsed);
-      setScanState("Upload read. Complete every field marked in red.");
+      const populatedCount = Object.values(parsed).filter(
+        (value) => value !== undefined && String(value).trim(),
+      ).length;
+      setScanState(
+        `${isScreenshot ? "Screenshot" : "Upload"} read and ${populatedCount} field${populatedCount === 1 ? "" : "s"} auto-filled. Review every value, then create the job.`,
+      );
     } catch {
       setScanState(
         "The upload could not be read. You can complete the red fields manually.",
@@ -10746,29 +11545,32 @@ function JobDrawer({
   const kittingDue = addBusinessDays(readyDate, 1);
   const smtDue = addBusinessDays(kittingDue, job.smtDays);
   const assemblyDue = addBusinessDays(readyDate, job.assemblyTurnDays);
-  let processCursor = assemblyDue;
-  const polymericsDue = job.specialProcesses.includes("Polymerics")
-    ? (processCursor = addBusinessDays(processCursor, job.polymericsTurnDays))
+  const mechanicalAssemblyDue = job.mechanicalAssemblyStartDate
+    ? addBusinessDays(job.mechanicalAssemblyStartDate, job.assemblyTurnDays)
     : "";
-  const externalTestingDue = job.specialProcesses.includes("External Testing")
-    ? (processCursor = addBusinessDays(
-        processCursor,
-        job.externalTestingTurnDays,
-      ))
-    : "";
-  const otherProcessDue = job.specialProcesses.includes("Other")
-    ? (processCursor = addBusinessDays(
-        processCursor,
-        job.otherSpecialProcessTurnDays,
-      ))
-    : "";
+  let processCursor = buildLevel === "PCBA" ? assemblyDue : mechanicalAssemblyDue;
+  const specialProcessSchedule = orderedSpecialProcesses(job).map((process) => {
+    processCursor = processCursor
+      ? addBusinessDays(processCursor, specialProcessDays(job, process))
+      : "";
+    return {
+      process,
+      key: specialProcessMilestoneKey(process),
+      name: specialProcessLabel(job, process),
+      days: specialProcessDays(job, process),
+      date: processCursor,
+    };
+  });
   const computedKryptonDockDate =
     buildLevel === "PCBA"
       ? kryptonDockDate(job)
-      : activePartialDockDate(job) ||
+      : !job.mechanicalAssemblyStartDate
+        ? ""
+        : activePartialDockDate(job) ||
         job.kryptonDockDateOverride ||
         shipmentDates.at(-1) ||
-        initialKryptonDockDate(job);
+        processCursor ||
+        mechanicalAssemblyDue;
   type Milestone = {
     key: string;
     name: string;
@@ -10846,58 +11648,20 @@ function JobDrawer({
           "Complete",
         ].includes(job.status),
     },
-    ...(job.specialProcesses.includes("Polymerics")
-      ? [
-          {
-            key: "polymerics",
-            name: "Polymerics",
-            date: polymericsDue,
-            rule: `${job.polymericsTurnDays} business day${job.polymericsTurnDays === 1 ? "" : "s"}`,
-            done:
-              job.workflowCompleted.includes("polymerics") ||
-              job.status === "Complete",
-          },
-        ]
-      : []),
-    ...(job.specialProcesses.includes("External Testing")
-      ? [
-          {
-            key: "external-testing",
-            name: "External Testing",
-            date: externalTestingDue,
-            rule: `${job.externalTestingTurnDays} business day${job.externalTestingTurnDays === 1 ? "" : "s"}`,
-            done:
-              job.workflowCompleted.includes("external-testing") ||
-              job.status === "Complete",
-          },
-        ]
-      : []),
-    ...(job.specialProcesses.includes("FAI Report")
-      ? [
-          {
-            key: "fai-report",
-            name: "FAI Report",
-            date: computedKryptonDockDate,
-            rule: "Required special process",
-            done:
-              job.workflowCompleted.includes("fai-report") ||
-              job.status === "Complete",
-          },
-        ]
-      : []),
-    ...(job.specialProcesses.includes("Other")
-      ? [
-          {
-            key: "other-special-process",
-            name: job.otherSpecialProcess || "Other Special Process",
-            date: otherProcessDue,
-            rule: `${job.otherSpecialProcessTurnDays} business day${job.otherSpecialProcessTurnDays === 1 ? "" : "s"}`,
-            done:
-              job.workflowCompleted.includes("other-special-process") ||
-              job.status === "Complete",
-          },
-        ]
-      : []),
+    ...specialProcessSchedule.map((item, index) => ({
+      key: item.key,
+      name: item.name,
+      date: item.date,
+      rule: item.days
+        ? `${item.days} business day${item.days === 1 ? "" : "s"}`
+        : "Required special process",
+      done:
+        job.workflowCompleted.includes(item.key) ||
+        job.status === "Complete" ||
+        specialProcessSchedule.findIndex(
+          (candidate) => candidate.name === job.status,
+        ) > index,
+    })),
     {
       key: "krypton-dock",
       name: "Krypton Dock Date",
@@ -10910,6 +11674,8 @@ function JobDrawer({
     },
   ];
   const assemblyInputsReady = buildableQuantity > 0;
+  const mechanicalTimelineStarted = Boolean(job.mechanicalAssemblyStartDate);
+  const awaitingPcbaRule = "Not Set - Awaiting PCBAs";
   const milestones: Milestone[] =
     buildLevel === "PCBA"
       ? pcbaMilestones
@@ -10917,10 +11683,10 @@ function JobDrawer({
           {
             key: "assembly-inputs",
             name: buildLevel === "CCA" ? "PCBA Completion" : "CCA Completion",
-            date: latestLinkedReleaseDate(job, jobs),
-            rule: assemblyInputsReady
+            date: mechanicalTimelineStarted ? latestLinkedReleaseDate(job, jobs) : "",
+            rule: mechanicalTimelineStarted && assemblyInputsReady
               ? `${buildableQuantity} ${buildLevel}${buildableQuantity === 1 ? "" : "s"} currently buildable`
-              : `Waiting for released ${buildLevel === "CCA" ? "PCBA" : "CCA"} quantities`,
+              : awaitingPcbaRule,
             done: assemblyInputsReady,
             checkOnly: true,
             locked: true,
@@ -10928,13 +11694,15 @@ function JobDrawer({
           {
             key: "shortage-list",
             name: "Shortage List Completion",
-            date:
-              job.noShortageList ||
-              (job.shortages.length > 0 && job.shortages.every((item) => item.complete))
+            date: !mechanicalTimelineStarted
+              ? ""
+              : job.noShortageList ||
+                  (job.shortages.length > 0 && job.shortages.every((item) => item.complete))
                 ? job.allPartsReceivedDate
                 : shortageDue,
-            rule:
-              job.noShortageList ||
+            rule: !mechanicalTimelineStarted
+              ? awaitingPcbaRule
+              : job.noShortageList ||
               (job.shortages.length > 0 && job.shortages.every((item) => item.complete))
                 ? `Completed${job.allPartsReceivedDate ? ` ${dateLabel(job.allPartsReceivedDate)}` : ""}`
                 : "Complete or waive the mechanical job shortage list",
@@ -10949,8 +11717,10 @@ function JobDrawer({
               buildLevel === "CCA"
                 ? "CCA Mechanical Assembly"
                 : "LRU Mechanical Assembly",
-            date: job.dueDate,
-            rule: `${(job.mechanicalShipments ?? []).length} scheduled shipment batch${(job.mechanicalShipments ?? []).length === 1 ? "" : "es"}`,
+            date: mechanicalAssemblyDue,
+            rule: mechanicalTimelineStarted
+              ? `${(job.mechanicalShipments ?? []).length} scheduled shipment batch${(job.mechanicalShipments ?? []).length === 1 ? "" : "es"}`
+              : awaitingPcbaRule,
             done:
               job.workflowCompleted.includes("mechanical-assembly") ||
               job.status === "Complete",
@@ -10958,11 +11728,29 @@ function JobDrawer({
               !job.workflowCompleted.includes("mechanical-assembly") &&
               (!assemblyInputsReady || !assemblyShortagesReady(job)),
           },
+          ...specialProcessSchedule.map((item, index) => ({
+            key: item.key,
+            name: item.name,
+            date: mechanicalTimelineStarted ? item.date : "",
+            rule: mechanicalTimelineStarted
+              ? item.days
+                ? `${item.days} business day${item.days === 1 ? "" : "s"}`
+                : "Required special process"
+              : awaitingPcbaRule,
+            done:
+              job.workflowCompleted.includes(item.key) ||
+              job.status === "Complete" ||
+              specialProcessSchedule.findIndex(
+                (candidate) => candidate.name === job.status,
+              ) > index,
+          })),
           {
             key: "krypton-dock",
             name: `${buildLevel} Dock Date`,
             date: computedKryptonDockDate,
-            rule: "Final tracking and closeout for this assembly job",
+            rule: mechanicalTimelineStarted
+              ? "Final tracking and closeout for this assembly job"
+              : awaitingPcbaRule,
             done:
               job.workflowCompleted.includes("krypton-dock") ||
               job.status === "Complete",
@@ -11355,8 +12143,21 @@ function JobDrawer({
       : job.specialProcesses.filter((item) => item !== name);
     onUpdate({
       specialProcesses,
+      specialProcessOrder: enabled
+        ? Array.from(new Set([...(job.specialProcessOrder ?? job.specialProcesses), name]))
+        : (job.specialProcessOrder ?? job.specialProcesses).filter(
+            (item) => item !== name,
+          ),
       dueDate: calculatedJobDueDate(job, { specialProcesses }),
     });
+  }
+  function moveSpecialProcess(name: string, direction: -1 | 1) {
+    const order = orderedSpecialProcesses(job);
+    const index = order.indexOf(name);
+    const nextIndex = index + direction;
+    if (index < 0 || nextIndex < 0 || nextIndex >= order.length) return;
+    [order[index], order[nextIndex]] = [order[nextIndex], order[index]];
+    onUpdate({ specialProcessOrder: order });
   }
   function setPolymericsOption(option: PolymericsOption, enabled: boolean) {
     onUpdate({
@@ -11400,6 +12201,15 @@ function JobDrawer({
             )}
           </div>
           <div className="drawer-header-actions">
+            <button
+              className="button small secondary"
+              onClick={() =>
+                void openProjectConfirmationInOutlook(familyJobs, notify)
+              }
+            >
+              <Mail size={15} />
+              Open email draft
+            </button>
             <button
               className={`button small ${editingDetails ? "primary" : "secondary"}`}
               onClick={() => setEditingDetails((current) => !current)}
@@ -11706,6 +12516,12 @@ function JobDrawer({
                   const status = event.target.value as JobStatus;
                   onUpdate({
                     status,
+                    ...(buildLevel !== "PCBA" && status === "Mechanical Assembly"
+                      ? {
+                          mechanicalAssemblyStartDate:
+                            job.mechanicalAssemblyStartDate || chicagoDateKey(),
+                        }
+                      : {}),
                     ...(status === "TH ASSY"
                       ? {
                           workflowCompleted: Array.from(
@@ -11716,7 +12532,12 @@ function JobDrawer({
                   });
                 }}
               >
-                {jobStatuses.map((item) => (
+                {Array.from(new Set([
+                  ...jobStatuses,
+                  ...orderedSpecialProcesses(job).map((process) =>
+                    specialProcessLabel(job, process),
+                  ),
+                ])).map((item) => (
                   <option key={item}>{item}</option>
                 ))}
               </select>
@@ -12187,6 +13008,36 @@ function JobDrawer({
                     .join(" · ")
                 : "None"}
             </p>
+            {orderedSpecialProcesses(job).length > 1 && (
+              <div className="special-process-order-editor">
+                <span>Workflow order</span>
+                {orderedSpecialProcesses(job).map((process, index, order) => (
+                  <div key={process}>
+                    <strong>{index + 1}. {specialProcessLabel(job, process)}</strong>
+                    <span>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        disabled={index === 0}
+                        onClick={() => moveSpecialProcess(process, -1)}
+                        aria-label={`Move ${specialProcessLabel(job, process)} earlier`}
+                      >
+                        <ChevronUp size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        disabled={index === order.length - 1}
+                        onClick={() => moveSpecialProcess(process, 1)}
+                        aria-label={`Move ${specialProcessLabel(job, process)} later`}
+                      >
+                        <ChevronDown size={16} />
+                      </button>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
             {job.specialProcesses.includes("Polymerics") && (
               <div className="polymerics-options process-option-editor">
                 <span>Polymerics requirements</span>
