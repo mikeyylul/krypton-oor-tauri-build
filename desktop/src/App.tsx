@@ -690,9 +690,12 @@ function projectConfirmationDraft(jobs: Job[]) {
           : highestLevel === "CCA"
             ? "CCA Project Confirmation"
             : "Project Confirmation";
+  const subjectRevision = subjectJob.rev
+    .trim()
+    .replace(/^rev(?:ision)?\s*/i, "");
   const projectIdentity =
     highestLevel === "PCBA"
-      ? `${subjectJob.pn || subjectJob.pnName}${subjectJob.rev ? `/Rev ${subjectJob.rev}` : ""}`
+      ? `${subjectJob.pn || subjectJob.pnName}${subjectRevision ? ` Rev ${subjectRevision}` : ""}`
       : subjectJob.pnName || subjectJob.pn;
   const subject = `${confirmationLabel} - PO ${subjectJob.poNumber} - Quote ${subjectJob.quoteNumber} - ${projectIdentity} - Job ${subjectJob.jobNumber} - KSID ${subjectJob.ksid}`;
   const division = subjectJob.division;
@@ -3282,7 +3285,7 @@ export default function Home() {
           <div>
             <p className="eyebrow">Krypton Solutions OOR</p>
             <h1>{title}</h1>
-            <p className="date-line">Version 81 · {dateLabel(chicagoDateKey())}</p>
+            <p className="date-line">Version 82 · {dateLabel(chicagoDateKey())}</p>
           </div>
           <div className="topbar-actions">
             {(activeView === "commercial" || activeView === "aerospace") && (

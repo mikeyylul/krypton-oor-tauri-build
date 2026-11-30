@@ -1,5 +1,5 @@
-Krypton Solutions OOR 81.0.0 for Windows 11 x64
-Rebuilt from Version 69 with the requested Version 70–81 changes.
+Krypton Solutions OOR 82.0.0 for Windows 11 x64
+Rebuilt from Version 69 with the requested Version 70–82 changes.
 
 Open Overview and click Weekly Report below the overview summary cards.
 The Excel workbook contains Commercial, Aerospace, Customer Supplied, and Need Shortage Report sheets. It includes unreceived KSPs overdue or due through Sunday of the current Chicago calendar week and undated KSPs. Each sheet groups KSPs into one multiline row per job. Issued-part due dates use MM/DD/YYYY, and KS Purchasing Team Comments is included as a blank column. Undated entries sort last. Missing lists use the existing business-day calendar and a two-business-day purchasing target, including overdue targets.
@@ -26,6 +26,8 @@ Version 79 makes Complete Backup save directly into the current Windows user's D
 Version 80 opens an editable Outlook project-confirmation draft after a project family is created. The To field remains blank, Commercial and Aerospace recipients and delivery addresses are selected automatically, LRU/CCA/PCBA rows use the requested colors and order, zero turn times are hidden, and special processes remain listed even without a turn time. Auto-Fill Project recognizes the Krypton booking screen, uses Job Match ID with Child Job handling, imports Customer Due Date without its time, and leaves every extracted field on the form for review before the job is created.
 
 Version 81 adds targeted field-by-field OCR for Krypton booking screenshots, prioritizes the actual Project Part Number and Rev No fields, reports how many fields were populated, and keeps the form editable for review. Classic Outlook drafts now use late-bound Windows automation to avoid Outlook interop type-library errors, and an Open email draft button allows any saved job or project family to retry the draft without creating another job.
+
+Version 82 formats standard project-confirmation subjects as PN Rev, such as JAUD2042 Rev A, without a slash and without duplicating the Rev prefix.
 
 Use the installer under Installer, or run Portable/KryptonOOR.exe.
 The application identifier and existing job storage keys are retained.

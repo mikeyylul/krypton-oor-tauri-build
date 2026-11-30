@@ -198,7 +198,7 @@ for (const fragment of [
   "Not Set - Awaiting PCBAs",
 ]) {
   if (!desktopSource.includes(fragment)) {
-    throw new Error(`Missing Version 81 project-confirmation behavior: ${fragment}`);
+    throw new Error(`Missing Version 82 project-confirmation behavior: ${fragment}`);
   }
 }
 for (const fragment of [
@@ -218,7 +218,10 @@ for (const fragment of [
     throw new Error(`Missing native Outlook draft behavior: ${fragment}`);
   }
 }
-if (config.version !== "81.0.0") {
-  throw new Error("The Windows package version must be 81.0.0.");
+if (!desktopSource.includes('` Rev ${subjectRevision}`') || desktopSource.includes('`/Rev ${subjectJob.rev}`')) {
+  throw new Error("Project-confirmation subjects must format the identity as PN Rev without a slash.");
 }
-console.log("Validated Version 81 targeted OCR, Classic Outlook drafts, and Version 80 regressions.");
+if (config.version !== "82.0.0") {
+  throw new Error("The Windows package version must be 82.0.0.");
+}
+console.log("Validated Version 82 subject formatting and Version 81 regressions.");

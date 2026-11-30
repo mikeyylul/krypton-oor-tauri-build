@@ -251,7 +251,7 @@ try {
   assert(jobExcelHtml.includes(expectedKryptonDock), "Job Excel Format uses Krypton Dock Date");
   assert(!jobExcelHtml.includes("91004"), "Completed job is not copied");
   assert.deepEqual(errors, []);
-  console.log("PASS: Version 81 OCR and Classic Outlook fixes with all Version 70-80 regressions.");
+  console.log("PASS: Version 82 subject format with all Version 70-81 regressions.");
 } finally {
   await browser?.close();
   if (process.platform === "win32") spawn("taskkill", ["/pid", String(server.pid), "/T", "/F"]);
