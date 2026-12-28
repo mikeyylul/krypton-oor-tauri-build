@@ -8158,3 +8158,20 @@ button:disabled {
   display: flex;
   gap: 4px;
 }
+
+/* Version 84: selection sits alongside the existing job row, not inside its open button. */
+.selectable-job-row { display: grid; grid-template-columns: 34px minmax(0,1fr); align-items: center; border-bottom: 1px solid var(--line); }
+.selectable-job-row .job-table-row { border-bottom: 0; }
+.selectable-job-header { background: #f7f9fc; }
+.job-copy-checkbox { width: 16px; height: 16px; margin: 0 auto; cursor: pointer; accent-color: #2563eb; }
+.inline-job-selection { display: flex; align-items: center; gap: 10px; padding: 10px 16px; flex-wrap: wrap; }
+.inline-job-selection > span { font-size: 12px; color: var(--muted); }
+.shortage-row.pending-row { background: #fff2a8 !important; border-color: #d9ad26 !important; box-shadow: inset 4px 0 #d9ad26; }
+.shortage-row.pending-row input { background: #fffbe0; }
+.part-kit-mode > .mechanical-job-choice,
+.part-kit-mode > .mechanical-preset-picker,
+.part-kit-mode > .turn-time-section,
+.part-kit-mode > .process-picker,
+.part-kit-mode > .calculated-schedule,
+.part-kit-mode > .linked-build-booking { display: none !important; }
+.part-kit-info { padding: 12px; border: 1px solid #b9d8f6; border-radius: 8px; background: #eff6ff; color: #23426c; }

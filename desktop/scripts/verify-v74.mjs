@@ -335,12 +335,11 @@ try {
   await page.getByRole("button", { name: /Test Customer 000/ }).click();
   const completedSection = page.locator(".completed-jobs-section");
   assert.match(await completedSection.locator("summary").innerText(), /Completed\s+1/);
-  await page.getByRole("button", { name: "Job Excel Format", exact: true }).click();
-  const jobExcelDialog = page.getByRole("dialog", { name: "Job Excel Format" });
-  assert.equal(await jobExcelDialog.locator(".job-excel-format-list label").count(), 1);
-  assert.equal(await jobExcelDialog.getByText("Job #91004", { exact: true }).count(), 0, "Completed jobs stay out of Job Excel Format");
+  assert.equal(await page.getByLabel("Select Job #91000", {exact:true}).count(),1);
+  assert.equal(await page.getByLabel("Select Job #91004", {exact:true}).count(),0,"Completed jobs stay out of Job Excel Format");
+  await page.getByLabel("Select Job #91000", {exact:true}).check();
   await page.evaluate(() => { window.__copiedHtml = undefined; });
-  await jobExcelDialog.getByRole("button", { name: "Copy selected jobs", exact: true }).click();
+  await page.getByRole("button", { name: "Job Excel Format", exact: true }).click();
   await page.waitForFunction(() => typeof window.__copiedHtml === "string");
   const jobExcelHtml = await page.evaluate(() => window.__copiedHtml);
   const expectedKryptonDock = new Date(`${day(12)}T12:00:00`).toLocaleDateString("en-US", {

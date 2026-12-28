@@ -148,8 +148,14 @@ for (const fragment of [
   "specialProcessOrder",
   "mechanicalAssemblyStartDate",
   "Not Set - Awaiting PCBAs",
-  "Search Job Excel Format",
-  'const jobExcelMatches = activeCustomerJobs.filter',
+  "Select all shown",
+  "selectedJobExcelIds",
+  "exportCustomerOor",
+  "On Schedule Jobs",
+  "On Production Jobs",
+  "reconcilePartKit",
+  "FAI Report Turn Time",
+  "pending-row",
   '"Krypton Dock Date": dateLabel(jobKryptonDockDate(job))',
   'Completed jobs are kept in this section and excluded from Job Excel Format.',
   "Delete All Components",
@@ -244,7 +250,7 @@ for (const fragment of [
 if (!desktopSource.includes('` Rev ${subjectRevision}`') || desktopSource.includes('`/Rev ${subjectJob.rev}`')) {
   throw new Error("Project-confirmation subjects must format the identity as PN Rev without a slash.");
 }
-if (config.version !== "83.0.0") {
-  throw new Error("The Windows package version must be 83.0.0.");
+if (config.version !== "84.0.0") {
+  throw new Error("The Windows package version must be 84.0.0.");
 }
 console.log("Validated Version 83 backup round-trip and manual email-draft behavior.");

@@ -195,6 +195,13 @@ function addCompletedJobsChart(
   );
 }
 
+// Excel report cells have a hard 32,767 UTF-16 character limit. The complete backup preserves the original text.
+function excelReportText(value: string) {
+  if (value.length <= 32767) return value;
+  const suffix = "\n[Truncated for Excel; full comment retained in Krypton OOR and Complete Backup]";
+  return value.slice(0, 32767 - suffix.length).replace(/[\uD800-\uDBFF]$/, "") + suffix;
+}
+
 function bytesToBase64(bytes: Uint8Array) {
   let binary = "";
   const chunkSize = 0x8000;
@@ -274,7 +281,8 @@ type ProjectType =
   | "RMA"
   | "Assembly Only"
   | "Board Fab Only"
-  | "Layout";
+  | "Layout"
+  | "Part Kit";
 type JobStatus =
   | "On Hold"
   | "Waiting on Parts"
@@ -434,6 +442,7 @@ type Job = {
   mechanicalAssemblyStartDate?: string;
   otherSpecialProcess: string;
   otherSpecialProcessTurnDays: number;
+  faiReportTurnDays?: number;
   polymericsOptions: PolymericsOption[];
   createdDate: string;
   fabricationDockDate: string;
@@ -517,6 +526,7 @@ const projectTypes: ProjectType[] = [
   "Assembly Only",
   "Board Fab Only",
   "Layout",
+  "Part Kit",
 ];
 const jobStatuses: JobStatus[] = [
   "On Hold",
@@ -808,13 +818,9 @@ const assemblyRecipesStorageKey = "krypton-oor-assembly-recipes-v1";
 const customerOrganizationStorageKey =
   "krypton-oor-customer-organization-folders-v1";
 
+const chicagoDateFormatter = new Intl.DateTimeFormat("en-US", {timeZone:"America/Chicago", year:"numeric", month:"2-digit", day:"2-digit"});
 function chicagoDateKey() {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Chicago",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
+  const parts = chicagoDateFormatter.formatToParts(new Date());
   const values = Object.fromEntries(
     parts.map((part) => [part.type, part.value]),
   );
@@ -855,8 +861,11 @@ function observedFixedHoliday(year: number, month: number, day: number) {
   return date;
 }
 
+const holidayCache = new Map<number, Set<string>>();
 function federalHolidays(year: number) {
-  return new Set([
+  const previous = holidayCache.get(year);
+  if (previous) return previous;
+  const holidays = new Set([
     dateKey(observedFixedHoliday(year, 0, 1)),
     dateKey(nthWeekday(year, 0, 1, 3)),
     dateKey(nthWeekday(year, 1, 1, 3)),
@@ -870,6 +879,8 @@ function federalHolidays(year: number) {
     dateKey(new Date(Date.UTC(year, 11, 24, 12))),
     dateKey(observedFixedHoliday(year, 11, 25)),
   ]);
+  holidayCache.set(year, holidays);
+  return holidays;
 }
 
 function isBusinessDay(value: Date) {
@@ -1107,6 +1118,7 @@ function specialProcessTurnDays(job: Job) {
     (job.specialProcesses.includes("External Testing")
       ? job.externalTestingTurnDays
       : 0) +
+    (job.specialProcesses.includes("FAI Report") ? (job.faiReportTurnDays ?? 0) : 0) +
     (job.specialProcesses.includes("Other")
       ? job.otherSpecialProcessTurnDays
       : 0)
@@ -1141,6 +1153,7 @@ function specialProcessMilestoneKey(process: string) {
 function specialProcessDays(job: Job, process: string) {
   if (process === "Polymerics") return job.polymericsTurnDays;
   if (process === "External Testing") return job.externalTestingTurnDays;
+  if (process === "FAI Report") return job.faiReportTurnDays ?? 0;
   if (process === "Other") return job.otherSpecialProcessTurnDays;
   return 0;
 }
@@ -1157,6 +1170,7 @@ function mechanicalKryptonDockDate(job: Job) {
 }
 
 function jobKryptonDockDate(job: Job) {
+  if (isPartKit(job)) return partKitDockDate(job);
   return jobBuildLevel(job) === "PCBA"
     ? kryptonDockDate(job)
     : mechanicalKryptonDockDate(job);
@@ -1197,6 +1211,7 @@ function initialKryptonDockDate(job: Job) {
 }
 
 function kryptonDockDate(job: Job) {
+  if (isPartKit(job)) return partKitDockDate(job);
   const partialDockDate = activePartialDockDate(job);
   if (partialDockDate) return partialDockDate;
   if (job.kryptonDockDateOverride) return job.kryptonDockDateOverride;
@@ -1244,6 +1259,7 @@ function kryptonDockDriver(job: Job) {
 
 function calculatedJobDueDate(job: Job, change: Partial<Job> = {}) {
   const next = { ...job, ...change };
+  if (isPartKit(next)) return partKitDockDate(next);
   return addBusinessDays(
     next.createdDate,
     next.fabricationTurnDays +
@@ -1252,13 +1268,11 @@ function calculatedJobDueDate(job: Job, change: Partial<Job> = {}) {
   );
 }
 
+const displayDateFormatter = new Intl.DateTimeFormat("en-US", {month:"short",day:"numeric",year:"numeric"});
 function dateLabel(date: string) {
   if (!date) return "Not set";
-  return new Date(`${date}T12:00:00`).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+  const parsed = new Date(`${date}T12:00:00`);
+  return Number.isNaN(parsed.getTime()) ? "Not set" : displayDateFormatter.format(parsed);
 }
 
 function calendarDateParts(date: string) {
@@ -1408,7 +1422,7 @@ function dockAlertsForJobs(jobs: Job[]): DockAlert[] {
   const alerts: DockAlert[] = [];
   jobs
     .filter(
-      (job) => job.status !== "Complete" && jobBuildLevel(job) === "PCBA",
+      (job) => job.status !== "Complete" && !isPartKit(job) && jobBuildLevel(job) === "PCBA",
     )
     .forEach((job) => {
       const fabricationDeadline = addBusinessDays(job.createdDate, 2);
@@ -1459,7 +1473,7 @@ function actionItemsForJobs(jobs: Job[]): ActionItem[] {
         }
       };
       const buildLevel = jobBuildLevel(job);
-      if (buildLevel === "PCBA") {
+      if (!isPartKit(job) && buildLevel === "PCBA") {
         const fabricationDeadline = addBusinessDays(job.createdDate, 2);
         if (!job.pcbDockDate) {
           addIfSoon("pcb-date", "Enter PCB Dock Date", fabricationDeadline);
@@ -1494,6 +1508,7 @@ function actionItemsForJobs(jobs: Job[]): ActionItem[] {
           );
         });
       }
+      if (isPartKit(job)) return;
       if (job.acceptedPartials) {
         job.partialDeliveries
           .filter((partial) => !partial.completed)
@@ -1545,49 +1560,15 @@ function actionItemsForJobs(jobs: Job[]): ActionItem[] {
         if (!job.workflowCompleted.includes("smt"))
           addIfSoon("smt", "Complete SMT Process", smtDue);
         let processDue = addBusinessDays(readyDate, job.assemblyTurnDays);
-        if (job.specialProcesses.includes("Polymerics")) {
-          processDue = addBusinessDays(processDue, job.polymericsTurnDays);
-          if (!job.workflowCompleted.includes("polymerics")) {
-            addIfSoon("polymerics", "Complete Polymerics", processDue);
-          }
-        }
-        if (job.specialProcesses.includes("External Testing")) {
-          processDue = addBusinessDays(
-            processDue,
-            job.externalTestingTurnDays,
-          );
-          if (!job.workflowCompleted.includes("external-testing")) {
-            addIfSoon(
-              "external-testing",
-              "Complete External Testing",
-              processDue,
-            );
-          }
-        }
-        if (job.specialProcesses.includes("Other")) {
-          processDue = addBusinessDays(
-            processDue,
-            job.otherSpecialProcessTurnDays,
-          );
-          if (!job.workflowCompleted.includes("other-special-process")) {
-            addIfSoon(
-              "other-special-process",
-              `Complete ${job.otherSpecialProcess || "Other Special Process"}`,
-              processDue,
-            );
-          }
+        for (const process of orderedSpecialProcesses(job)) {
+          processDue = addBusinessDays(processDue, specialProcessDays(job, process));
+          const key = specialProcessMilestoneKey(process);
+          if (!job.workflowCompleted.includes(key)) addIfSoon(key, "Complete " + specialProcessLabel(job, process), processDue);
         }
       }
       const kryptonDue = kryptonDockDate(job);
-      if (
-        job.specialProcesses.includes("FAI Report") &&
-        !job.workflowCompleted.includes("fai-report")
-      ) {
-        addIfSoon(
-          "fai-report",
-          "Complete FAI Report",
-          kryptonDue || job.dueDate,
-        );
+      if (!readyDate && job.specialProcesses.includes("FAI Report") && !job.workflowCompleted.includes("fai-report")) {
+        addIfSoon("fai-report", "Complete FAI Report", kryptonDue || job.dueDate);
       }
       if (kryptonDue && !job.workflowCompleted.includes("krypton-dock")) {
         addIfSoon("krypton", "Complete Krypton Dock", kryptonDue);
@@ -1679,6 +1660,7 @@ function normalizeJob(job: Job): Job {
     mechanicalAssemblyStartDate: job.mechanicalAssemblyStartDate ?? "",
     otherSpecialProcess: job.otherSpecialProcess ?? "",
     otherSpecialProcessTurnDays: job.otherSpecialProcessTurnDays ?? 0,
+    faiReportTurnDays: Math.max(0, Number(job.faiReportTurnDays) || 0),
     polymericsOptions: (job.polymericsOptions ?? []).map((option) =>
       option === ("Staking Encapsulation" as PolymericsOption)
         ? "Encapsulation"
@@ -1834,6 +1816,27 @@ function normalizeCustomerOrganizationFolder(
   };
 }
 
+function isPartKit(job: Pick<Job, "projectType">) {
+  return job.projectType === "Part Kit";
+}
+function jobLevelType(job: Job) {
+  return isPartKit(job) ? "Part Kit" : [job.buildLevel || "PCBA", job.projectType].filter(Boolean).join(" / ");
+}
+function partKitDockDate(job: Job) {
+  return job.kryptonDockDateOverride || latestDate(job.shortages.filter(item => job.status === "Complete" || !item.complete).map(item => item.dueDate)) || job.customerDueDate || (job.status === "Complete" ? job.allPartsReceivedDate || job.completedDate || "" : "");
+}
+function reconcilePartKit(job: Job): Job {
+  if (!isPartKit(job)) return job;
+  const done = job.noShortageList || (job.shortages.length > 0 && job.shortages.every(item => item.complete));
+  const status: JobStatus = done ? "Complete" : job.status === "On Hold" ? "On Hold" : "Waiting on Parts";
+  const keys = done ? Array.from(new Set([...job.workflowCompleted, "shortage-list"])) : job.workflowCompleted.filter(key => key !== "shortage-list" && key !== "krypton-dock");
+  const completedDate = done ? job.completedDate || job.allPartsReceivedDate || chicagoDateKey() : "";
+  const allPartsReceivedDate = done ? job.allPartsReceivedDate || completedDate : "";
+  const completedQuantity = done ? quantityNumber(job.quantity) : 0;
+  if (status === job.status && completedDate === (job.completedDate || "") && allPartsReceivedDate === job.allPartsReceivedDate && completedQuantity === job.completedQuantity && keys.length === job.workflowCompleted.length) return job;
+  return {...job, status, completedDate, allPartsReceivedDate, completedQuantity, workflowCompleted: keys};
+}
+
 function jobBuildLevel(job: Job): BuildLevel {
   return job.buildLevel ?? "PCBA";
 }
@@ -1877,7 +1880,7 @@ function assemblyRequirementProgress(job: Job, jobs: Job[]) {
     const matchingInputs = linkedInputs
       .filter(
         (candidate) =>
-          jobBuildLevel(candidate) === requirement.inputLevel &&
+          !isPartKit(candidate) && jobBuildLevel(candidate) === requirement.inputLevel &&
           candidate.pn.trim().toLowerCase() === requirement.pn.trim().toLowerCase() &&
           (!requirement.rev ||
             candidate.rev.trim().toLowerCase() === requirement.rev.trim().toLowerCase()),
@@ -1984,7 +1987,7 @@ function automaticAssemblyStatus(job: Job, jobs: Job[]) {
 }
 
 function applyStatusWorkflow(job: Job) {
-  if (jobBuildLevel(job) !== "PCBA") return job;
+  if (isPartKit(job) || jobBuildLevel(job) !== "PCBA") return job;
   const afterSmt = ["XRAY", "TH ASSY", "Visual QC", "Testing", "Rework", "Shipping QC", "Complete"];
   const completed = new Set(job.workflowCompleted);
   if (job.status === "SMT" || afterSmt.includes(job.status)) completed.add("kitting");
@@ -1996,6 +1999,7 @@ function applyStatusWorkflow(job: Job) {
 function reconcileAssemblyStatuses(jobs: Job[]) {
   if (typeof window !== "undefined" && (window as any).__KRYPTON_TEST__) performance.mark("krypton-graph-recalculation");
   return jobs.map((job) => {
+    if (isPartKit(job)) return reconcilePartKit(job);
     const status = automaticAssemblyStatus(job, jobs);
     return applyStatusWorkflow(status === job.status ? job : { ...job, status });
   });
@@ -2489,16 +2493,17 @@ export default function Home() {
             ? { completedDate: "" }
             : {}),
       };
-      const textOnly = Object.keys(datedChange).every((key) =>
-        ["pnName", "contact", "poNumber", "quoteNumber", "notes", "trackingInformation"].includes(key)
+      const graphIndependent = Object.keys(datedChange).every((key) =>
+        ["pnName", "contact", "poNumber", "quoteNumber", "notes", "trackingInformation", "dueDate", "customerDueDate", "createdDate", "pcbDockDate", "fabricationDockDate", "kryptonDockDateOverride", "allPartsReceivedDate", "fabricationTurnDays", "assemblyTurnDays", "smtDays", "faiReportTurnDays", "polymericsTurnDays", "externalTestingTurnDays", "otherSpecialProcessTurnDays", "otherSpecialProcess", "specialProcesses", "specialProcessOrder", "polymericsOptions", "mechanicalAssemblyStartDate", "partialDeliveries", "acceptedPartials"].includes(key)
         || (key === "shortages" && previous && datedChange.shortages?.length === previous.shortages.length
           && datedChange.shortages.every((item, index) => {
             const old = previous.shortages[index];
-            return item.id === old.id && item.complete === old.complete
-              && item.dueDate === old.dueDate && item.customerSupplied === old.customerSupplied;
+            return item.id === old.id && item.complete === old.complete;
           })));
       const next = current.map((job) => job.id === id ? { ...job, ...datedChange } : job);
-      return textOnly ? next : reconcileAssemblyStatuses(next);
+      return graphIndependent
+        ? next.map(job => job.id === id ? reconcilePartKit(job) : job)
+        : reconcileAssemblyStatuses(next);
     });
   }
   function deferJobActions(id: string, mode: FollowUpCadence) {
@@ -2713,7 +2718,7 @@ export default function Home() {
           .map((item) => item.pnNumber || item.kspNumber || "Unnamed item");
         notes.push(`Longest shortage lead: ${items.join(", ")} due ${shortageReportDate(longestDate)}`);
       }
-      if (jobBuildLevel(job) === "PCBA") {
+      if (!isPartKit(job) && jobBuildLevel(job) === "PCBA") {
         if (!job.pcbDockDate) notes.push("PCB Dock Date is not set");
         else if (!job.workflowCompleted.includes("fabrication-dock")) {
           notes.push("PCB Dock Date has not been confirmed");
@@ -2750,9 +2755,9 @@ export default function Home() {
             "PO#": job.poNumber,
             "Quote#": job.quoteNumber,
             "Current Status of Job": job.status,
-            "Latest Note": latestNote(job)?.text ?? "",
+            "Latest Note": excelReportText(latestNote(job)?.text ?? ""),
             "Krypton Dock Date": excelDate(jobKryptonDockDate(job)),
-            "Special Notes": specialNotes(job),
+            "Special Notes": excelReportText(specialNotes(job)),
           }));
         const sheet = XLSX.utils.json_to_sheet(rows, {
           header: [
@@ -3281,7 +3286,7 @@ export default function Home() {
           <div>
             <p className="eyebrow">Krypton Solutions OOR</p>
             <h1>{title}</h1>
-            <p className="date-line">Version 83 · {dateLabel(chicagoDateKey())}</p>
+            <p className="date-line">Version 84 · {dateLabel(chicagoDateKey())}</p>
           </div>
           <div className="topbar-actions">
             {(activeView === "commercial" || activeView === "aerospace") && (
@@ -3566,7 +3571,7 @@ function downloadWeeklyReport(jobs: Job[]) {
         : job.shortages.length > 0 || job.workflowCompleted.includes("shortage-list")
           ? "Yes"
           : "No",
-      jobBuildLevel(job) === "PCBA"
+      !isPartKit(job) && jobBuildLevel(job) === "PCBA"
         ? job.workflowCompleted.includes("fabrication-dock")
           ? "Yes"
           : "No"
@@ -3763,38 +3768,42 @@ function DivisionView({
 }) {
   const [folderStatus, setFolderStatus] = useState<"All" | JobStatus>("All");
   const [jobSearch, setJobSearch] = useState("");
-  const [showJobExcelFormat, setShowJobExcelFormat] = useState(false);
   const [selectedJobExcelIds, setSelectedJobExcelIds] = useState<string[]>([]);
-  const [jobExcelSearch, setJobExcelSearch] = useState("");
   const [showNoFollowUps, setShowNoFollowUps] = useState(false);
   const [noFollowUpIds, setNoFollowUpIds] = useState<string[]>([]);
   const [noFollowUpSearch, setNoFollowUpSearch] = useState("");
   const divisionJobs = folders.flatMap(([, items]) => items);
   const customerJobs = customer
-    ? jobs.filter((job) => job.customer === customer)
+    ? jobs.filter((job) => job.customer === customer && job.division === division)
     : [];
   const activeCustomerJobs = customerJobs.filter(
     (job) => job.status !== "Complete",
   );
-  const normalizedJobExcelSearch = jobExcelSearch.trim().toLowerCase();
-  const jobExcelMatches = activeCustomerJobs.filter((job) =>
-    !normalizedJobExcelSearch ||
-    [job.jobNumber, job.ksid, job.pnName, job.pn, job.rev, job.poNumber]
-      .some((value) => value.toLowerCase().includes(normalizedJobExcelSearch)),
-  );
+  useEffect(() => setSelectedJobExcelIds([]), [customer, division]);
 
-  function openJobExcelFormat() {
-    if (!customer) {
-      notify("Select a customer sub-category before using Job Excel Format.");
-      return;
+  async function exportCustomerOor() {
+    if (!customer) return;
+    const workbook = XLSX.utils.book_new();
+    const headers = ["Job#", "KSID", "PN Name", "PN# and Rev", "QTY", "PO#", "Level/Type"];
+    for (const [name, production] of [["On Schedule Jobs", false], ["On Production Jobs", true]] as const) {
+      const columns = [...headers, ...(production ? ["Status"] : []), "Krypton Dock Date", "My Last Comment"];
+      const items = activeCustomerJobs.filter(job => production ? job.status !== "Waiting on Parts" : job.status === "Waiting on Parts")
+        .sort((a,b) => jobKryptonDockDate(a).localeCompare(jobKryptonDockDate(b)) || a.jobNumber.localeCompare(b.jobNumber, undefined, {numeric:true}));
+      const rows = items.map(job => {
+        const latest = [...job.notes].sort((a,b) => (b.date+b.createdAt).localeCompare(a.date+a.createdAt))[0];
+        const rev = job.rev.trim().replace(/^rev(?:ision)?\s*/i, "");
+        return [job.jobNumber, job.ksid, job.pnName, [job.pn, rev ? "Rev " + rev : ""].filter(Boolean).join(" "), job.quantity !== "" && Number.isFinite(Number(job.quantity)) ? Number(job.quantity) : job.quantity, job.poNumber, jobLevelType(job), ...(production ? [job.status] : []), confirmationDateLabel(jobKryptonDockDate(job)), excelReportText(latest?.text || "")];
+      });
+      const sheet = XLSX.utils.aoa_to_sheet([columns, ...rows]);
+      sheet["!cols"] = columns.map(col => ({wch: col === "My Last Comment" ? 65 : col === "PN Name" || col === "PN# and Rev" ? 32 : col === "Status" || col === "Level/Type" ? 25 : 18}));
+      sheet["!autofilter"] = {ref: sheet["!ref"]!};
+      XLSX.utils.book_append_sheet(workbook, sheet, name);
     }
-    if (!activeCustomerJobs.length) {
-      notify(`There are no active jobs in ${customer} to copy.`);
-      return;
-    }
-    setSelectedJobExcelIds(activeCustomerJobs.map((job) => job.id));
-    setJobExcelSearch("");
-    setShowJobExcelFormat(true);
+    try {
+      const filename = customer.replace(/[<>:"/\\|?*]/g, "_") + " OOR " + chicagoDateKey() + ".xlsx";
+      const saved = await downloadWrappedWorkbook(workbook, filename);
+      if (saved) notify(customer + " OOR exported.");
+    } catch { notify("Unable to save customer OOR. Please try again."); }
   }
 
   function openNoFollowUps() {
@@ -3845,7 +3854,7 @@ function DivisionView({
         "PN#": job.pn,
         REV: job.rev,
         QTY: job.quantity,
-        "Level/Type": job.buildLevel || job.projectType,
+        "Level/Type": jobLevelType(job),
         "Krypton Dock Date": dateLabel(jobKryptonDockDate(job)),
         "Recent Note": latestNote?.text.replace(/\s+/g, " ").trim() ?? "",
       };
@@ -3898,7 +3907,7 @@ function DivisionView({
       } else {
         await navigator.clipboard.writeText(plain);
       }
-      setShowJobExcelFormat(false);
+      setSelectedJobExcelIds([]);
       notify(`${selectedJobs.length} ${customer} job${selectedJobs.length === 1 ? "" : "s"} copied in Job Excel Format.`);
     } catch {
       notify("Copy was blocked by the browser. Please try again.");
@@ -4010,6 +4019,12 @@ function DivisionView({
     (job) => job.status !== "Waiting on Parts" && job.status !== "Complete",
   );
   const completed = matchingJobs.filter((job) => job.status === "Complete");
+  const selectable = [...onSchedule, ...onProduction];
+  const selectedCount = activeCustomerJobs.filter(job => selectedJobExcelIds.includes(job.id)).length;
+  const selectionProps = customer ? {
+    selectedIds: selectedJobExcelIds,
+    onSelect: (id: string, checked: boolean) => setSelectedJobExcelIds(current => checked ? Array.from(new Set([...current,id])) : current.filter(value => value !== id)),
+  } : {};
   return (
     <section className="view-stack">
       <div className="view-intro">
@@ -4022,12 +4037,12 @@ function DivisionView({
           </p>
         </div>
         <div className="view-intro-actions">
-          <button className="button secondary" onClick={copyProductionAgenda}>
-            <Copy size={17} /> Copy Production Agenda
+          <button className="button secondary" onClick={customer ? exportCustomerOor : copyProductionAgenda}>
+            {customer ? <Download size={17} /> : <Copy size={17} />} {customer ? customer + " OOR" : "Copy Production Agenda"}
           </button>
-          <button className="button secondary" onClick={openJobExcelFormat}>
+          {customer && <button className="button secondary" onClick={copyJobExcelFormat} disabled={!selectedJobExcelIds.some(id => activeCustomerJobs.some(job => job.id === id))}>
             <FileSpreadsheet size={17} /> Job Excel Format
-          </button>
+          </button>}
           {customer && (
             <button className="button secondary" onClick={openNoFollowUps}>
               <Bell size={17} /> No Follow Ups
@@ -4095,13 +4110,18 @@ function DivisionView({
               )}
             </div>
           </div>
+          {customer && <div className="inline-job-selection">
+            <button className="button secondary small" type="button" onClick={() => setSelectedJobExcelIds(current => Array.from(new Set([...current,...selectable.map(job => job.id)])))} disabled={!selectable.length}>Select all shown</button>
+            <button className="button secondary small" type="button" onClick={() => setSelectedJobExcelIds([])} disabled={!selectedCount}>Clear selection</button>
+            <span aria-live="polite">{selectedCount} selected</span>
+          </div>}
           <div className="job-status-section on-schedule-section">
             <div className="job-status-section-heading">
               <span><Clock3 size={17} /> On Schedule</span>
               <em>{onSchedule.length}</em>
             </div>
             <p>Jobs waiting on parts</p>
-            <JobTable jobs={onSchedule} onOpen={onOpen} />
+            <JobTable jobs={onSchedule} onOpen={onOpen} {...selectionProps} />
           </div>
           <div className="job-status-section on-production-section">
             <div className="job-status-section-heading">
@@ -4109,7 +4129,7 @@ function DivisionView({
               <em>{onProduction.length}</em>
             </div>
             <p>All active production statuses</p>
-            <JobTable jobs={onProduction} onOpen={onOpen} />
+            <JobTable jobs={onProduction} onOpen={onOpen} {...selectionProps} />
           </div>
           <details className="completed-jobs-section">
             <summary>
@@ -4124,116 +4144,6 @@ function DivisionView({
             </div>
           </details>
         </section>
-      )}
-      {showJobExcelFormat && customer && (
-        <div
-          className="modal-layer"
-          onMouseDown={(event) =>
-            event.target === event.currentTarget && setShowJobExcelFormat(false)
-          }
-        >
-          <section
-            className="modal-card job-excel-format-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="job-excel-format-title"
-          >
-            <div className="modal-header">
-              <div>
-                <p className="section-kicker">{division} · {customer}</p>
-                <h2 id="job-excel-format-title">Job Excel Format</h2>
-                <p>Select the jobs to include in the copy-and-paste email table.</p>
-              </div>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="Close Job Excel Format"
-                onClick={() => setShowJobExcelFormat(false)}
-              >
-                <X />
-              </button>
-            </div>
-            <div className="job-excel-format-controls">
-              <label className="job-excel-format-search">
-                <Search size={15} />
-                <BufferedInput
-                  value={jobExcelSearch}
-                  onChange={(event) => setJobExcelSearch(event.target.value)}
-                  placeholder="Search Job#, KSID, PN, Rev, or PO#"
-                  aria-label="Search Job Excel Format"
-                />
-              </label>
-              <button
-                type="button"
-                className="button small secondary"
-                onClick={() =>
-                  setSelectedJobExcelIds((current) => Array.from(new Set([
-                    ...current,
-                    ...jobExcelMatches.map((job) => job.id),
-                  ])))
-                }
-              >
-                Select all
-              </button>
-              <button
-                type="button"
-                className="button small secondary"
-                onClick={() => setSelectedJobExcelIds([])}
-              >
-                Clear all
-              </button>
-              <span>
-                {selectedJobExcelIds.length} selected · {jobExcelMatches.length} shown
-              </span>
-            </div>
-            <div className="job-excel-format-list">
-              {[...jobExcelMatches]
-                .sort((a, b) =>
-                  a.jobNumber.localeCompare(b.jobNumber, undefined, {
-                    numeric: true,
-                  }),
-                )
-                .map((job) => (
-                  <label key={job.id}>
-                    <BufferedInput
-                      type="checkbox"
-                      checked={selectedJobExcelIds.includes(job.id)}
-                      onChange={(event) =>
-                        setSelectedJobExcelIds((current) =>
-                          event.target.checked
-                            ? [...current, job.id]
-                            : current.filter((id) => id !== job.id),
-                        )
-                      }
-                    />
-                    <span>
-                      <strong>Job #{job.jobNumber}</strong>
-                      <small>
-                        {job.ksid || "No KSID"} · {job.pnName || job.pn || "No PN details"} · {job.buildLevel || job.projectType}
-                      </small>
-                    </span>
-                  </label>
-                ))}
-            </div>
-            <div className="modal-actions job-excel-format-actions">
-              <button
-                type="button"
-                className="button secondary"
-                onClick={() => setShowJobExcelFormat(false)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="button primary"
-                onClick={copyJobExcelFormat}
-                disabled={!selectedJobExcelIds.length}
-              >
-                <Copy size={17} /> Copy selected jobs
-              </button>
-            </div>
-          </section>
-        </div>
       )}
       {showNoFollowUps && customer && (
         <div
@@ -4919,13 +4829,17 @@ function FollowUpListView({
 function JobTable({
   jobs,
   onOpen,
+  selectedIds,
+  onSelect,
 }: {
   jobs: Job[];
   onOpen: (id: string) => void;
+  selectedIds?: string[];
+  onSelect?: (id: string, checked: boolean) => void;
 }) {
   return (
     <div className="job-table">
-      <div className="job-table-head">
+      <div className={onSelect ? "selectable-job-row selectable-job-header" : ""}>{onSelect && <span aria-hidden="true" />}<div className="job-table-head">
         <span>Job#</span>
         <span>KSID</span>
         <span>PN Name</span>
@@ -4937,11 +4851,12 @@ function JobTable({
         <span>Status</span>
         <span>Krypton Dock</span>
         <span />
-      </div>
+      </div></div>
       {jobs.map((job) => (
+        <div key={job.id} className={onSelect ? "selectable-job-row" : ""}>
+          {onSelect && <input className="job-copy-checkbox" type="checkbox" aria-label={"Select Job #" + job.jobNumber} checked={selectedIds?.includes(job.id) ?? false} onChange={event => onSelect(job.id, event.target.checked)} />}
         <button
           className="job-table-row"
-          key={job.id}
           onClick={() => onOpen(job.id)}
         >
           <span>
@@ -4957,9 +4872,9 @@ function JobTable({
           <span>{job.poNumber || "—"}</span>
           <span className="job-level-type">
             <b className={`build-level-badge ${jobBuildLevel(job).toLowerCase()}`}>
-              {jobBuildLevel(job)}
+              {isPartKit(job) ? "Part Kit" : jobBuildLevel(job)}
             </b>
-            <small>{job.projectType}</small>
+            {!isPartKit(job) && <small>{job.projectType}</small>}
           </span>
           <span>
             <em className={`production-status ${statusClass(job.status)}`}>
@@ -4973,7 +4888,7 @@ function JobTable({
             <small>Krypton Dock Date</small>
           </span>
           <ChevronRight size={17} />
-        </button>
+        </button></div>
       ))}
       {!jobs.length && (
         <div className="empty-table">No jobs match this view.</div>
@@ -5171,7 +5086,7 @@ function ShortageEditor({
     });
     notify(
       enabled
-        ? isAssemblyJob
+        ? isPartKit(job) ? "Part Kit job complete." : isAssemblyJob
           ? "No Shortage List required. Mechanical hardware marked available."
           : "No Shortage List required. Job moved to Kitting."
         : "Shortage List tracking reopened.",
@@ -5240,6 +5155,7 @@ function ShortageEditor({
   const longestLeadItems = datedOpenItems.filter(
     (item) => item.dueDate === longestShortageDate,
   );
+  const hasPendingComment = (item: ShortageItem) => /\bpending\b/i.test(item.comments);
   const requiresCustomerAction = (item: ShortageItem) =>
     shortagePastProjectDueDate(item, job.customerDueDate, job.dueDate);
   async function copyCustomerTable() {
@@ -5248,7 +5164,7 @@ function ShortageEditor({
       qty: item.quantity,
       due: item.dueDate ? dateLabel(item.dueDate) : "Not Set",
       comments: item.comments,
-      className: hasObsoleteComment(item.comments)
+      className: hasPendingComment(item) ? "pending" : hasObsoleteComment(item.comments)
         ? "obsolete"
         : item.customerSupplied
           ? "customer-supplied"
@@ -5256,8 +5172,19 @@ function ShortageEditor({
             ? "dock-impact"
             : "",
     }));
-    const html = `<table style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:13px"><thead><tr>${["PN#", "QTY", "DUE DATE", "Additional Comments"].map((value) => `<th style="border:1px solid #aab4c4;padding:8px;text-align:left;background:#e9eef6">${value}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr style="background:${row.className === "customer-supplied" ? "#dbeafe" : row.className === "dock-impact" || row.className === "obsolete" ? "#fee2e2" : "#ffffff"}">${[row.pn, row.qty, row.due, row.comments].map((value) => `<td style="border:1px solid #aab4c4;padding:8px">${String(value).replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]!)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
-    const plain = ["PN#\tQTY\tDUE DATE\tAdditional Comments", ...rows.map((row) => [row.pn, row.qty, row.due, row.comments].join("\t"))].join("\n");
+    const rowBackground = (row: typeof rows[number]) => row.className === "pending" ? "#fff2a8" : row.className === "customer-supplied" ? "#dbeafe" : row.className === "dock-impact" || row.className === "obsolete" ? "#fee2e2" : "#ffffff";
+    const tableHtml = `<table style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:13px"><thead><tr>${["PN#", "QTY", "DUE DATE", "Additional Comments"].map((value) => `<th style="border:1px solid #aab4c4;padding:8px;text-align:left;background:#e9eef6">${value}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr style="background:${rowBackground(row)}">${[row.pn, row.qty, row.due, row.comments].map((value) => `<td style="border:1px solid #aab4c4;padding:8px;background-color:${rowBackground(row)}" bgcolor="${rowBackground(row)}">${String(value).replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]!)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    const pcbDate = job.pcbDockDate ? confirmationDateLabel(job.pcbDockDate) : "Not Set";
+    const dock = jobKryptonDockDate(job);
+    const dockDate = dock ? confirmationDateLabel(dock) : "Not Set";
+    const intro = [
+      "This is the shortage list for this project.",
+      "Please review and provide any necessary comments on the HIGHLIGHTED ITEMS. Please note that components that are not highlighted do not affect the projected dock date.",
+      (!isPartKit(job) && jobBuildLevel(job) === "PCBA" ? (job.pcbDockDate ? "PCBs are expected to arrive on " + pcbDate + ". " : "PCB arrival date is not yet set. ") : "") +
+        (dock ? "Based on the longest lead item, our projected Krypton dock date is " + dockDate + "." : "The projected Krypton dock date is not yet set."),
+    ];
+    const html = intro.map(text => "<p style='font-family:Arial,sans-serif;font-size:13px'>" + escapeEmailHtml(text).replace("HIGHLIGHTED ITEMS", "<strong>HIGHLIGHTED ITEMS</strong>") + "</p>").join("") + tableHtml;
+    const plain = [...intro, "", "PN#\tQTY\tDUE DATE\tAdditional Comments", ...rows.map((row) => [row.pn, row.qty, row.due, row.comments].join("\t"))].join("\n");
     try {
       if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
         await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([plain], { type: "text/plain" }) })]);
@@ -5365,7 +5292,7 @@ function ShortageEditor({
           <strong>NO SHORTAGE LIST</strong>
           <small>
             Nothing is outstanding. Mark the shortage step complete and move
-            this job to Kitting.
+            {isPartKit(job) ? "this Part Kit job to Complete." : "this job to Kitting."}
           </small>
         </span>
       </label>
@@ -5386,7 +5313,7 @@ function ShortageEditor({
             <div>
               <strong>Longest lead-time item</strong>
               {longestLeadItems.length ? (
-                <span>{longestLeadItems.map((item) => item.pnNumber || item.kspNumber).join(", ")} · {dateLabel(longestShortageDate)} · PCB Dock {dateLabel(job.pcbDockDate)} · Krypton Dock {dateLabel(kryptonDockDate(job))}</span>
+                <span>{longestLeadItems.map((item) => item.pnNumber || item.kspNumber).join(", ")} · {dateLabel(longestShortageDate)} {!isPartKit(job) && <>· PCB Dock {dateLabel(job.pcbDockDate)} </>}· Krypton Dock {dateLabel(kryptonDockDate(job))}</span>
               ) : <span>No dated open component lead time.</span>}
             </div>
             <div className="shortage-summary-actions">
@@ -5499,7 +5426,7 @@ function ShortageEditor({
             {job.shortages.map((item) => (
               <div
                 className={`shortage-row ${item.complete ? "checked" : ""} ${
-                  hasObsoleteComment(item.comments)
+                  hasPendingComment(item) ? "pending-row" : hasObsoleteComment(item.comments)
                     ? "obsolete-row"
                     : item.customerSupplied
                       ? "customer-supplied-row"
@@ -6993,6 +6920,7 @@ type JobDraft = {
   smtDays: string;
   otherSpecialProcess: string;
   otherSpecialProcessTurnDays: string;
+  faiReportTurnDays?: string;
   initialNote: string;
 };
 
@@ -7745,7 +7673,8 @@ function projectDraftFromRecord(record: Record<string, unknown>): ParsedProjectD
     externalTesting:
       /external testing/i.test(special) ||
       Boolean(value("External Testing Turn Time")),
-    faiReport: /\bfai\s*report\b/i.test(special),
+    faiReport: /\bfai\s*report\b/i.test(special) || Boolean(value("FAI Report Turn Time")),
+    faiReportTurnDays: String(value("FAI Report Turn Time","FAI Turn Time")).match(/\d+/)?.[0] ?? "",
     otherProcess: /\bother(?:s)?\b/i.test(special),
     otherSpecialProcess: String(
       value("Other Special Process", "Others", "Other"),
@@ -8606,6 +8535,7 @@ function OldDataImportModal({
     return jobs
       .filter((job) => {
         const level = jobBuildLevel(job);
+        if (isPartKit(job)) return false;
         const validLevel =
           current.buildLevel === "CCA"
             ? level === "PCBA"
@@ -9388,6 +9318,7 @@ function NewJobModal({
     smtDays: "2",
     otherSpecialProcess: "",
     otherSpecialProcessTurnDays: "",
+    faiReportTurnDays: "",
     initialNote: "",
   });
   const [additionalPcbas, setAdditionalPcbas] = useState<LinkedBuildDraft[]>([]);
@@ -9412,7 +9343,9 @@ function NewJobModal({
     [jobs, division],
   );
 
+  const partKit = fields.projectType === "Part Kit";
   const eligibleLinkedJobs = jobs.filter((job) => {
+    if (isPartKit(job)) return false;
     const level = jobBuildLevel(job);
     const validInputLevel =
       mechanicalLevel === "CCA"
@@ -9428,13 +9361,14 @@ function NewJobModal({
   const specialTurnDays =
     (polymerics ? Number(fields.polymericsTurnDays || 0) : 0) +
     (externalTesting ? Number(fields.externalTestingTurnDays || 0) : 0) +
-    (otherProcess ? Number(fields.otherSpecialProcessTurnDays || 0) : 0);
-  const totalTurnDays = mechanicalBuild
+    (otherProcess ? Number(fields.otherSpecialProcessTurnDays || 0) : 0) +
+    (faiReport ? Number(fields.faiReportTurnDays || 0) : 0);
+  const totalTurnDays = partKit ? 0 : mechanicalBuild
     ? Number(fields.assemblyTurnDays || 0)
     : Number(fields.fabricationTurnDays || 0) +
       Number(fields.assemblyTurnDays || 0) +
       specialTurnDays;
-  const calculatedDueDate = fields.createdDate
+  const calculatedDueDate = partKit ? fields.customerDueDate : fields.createdDate
     ? addBusinessDays(fields.createdDate, totalTurnDays)
     : "";
 
@@ -9442,6 +9376,10 @@ function NewJobModal({
     key: Key,
     value: JobDraft[Key],
   ) {
+    if (key === "projectType" && value === "Part Kit") {
+      setMechanicalBuild(false); setLinkedJobIds([]); setMechanicalRecipeId("");
+      setFields(current => ({...current, status:"Waiting on Parts", projectType:"Part Kit"}));
+    }
     setFields((current) => ({ ...current, [key]: value }));
     setMissingFields((current) => {
       if (!current.has(key) || !String(value).trim()) return current;
@@ -10087,11 +10025,11 @@ function NewJobModal({
       return;
     }
     const required = requiredDraftFields.filter(
-      (key) => !mechanicalBuild || !["fabricationTurnDays", "smtDays"].includes(key),
+      (key) => partKit ? !["fabricationTurnDays", "assemblyTurnDays", "smtDays"].includes(key) : !mechanicalBuild || !["fabricationTurnDays", "smtDays"].includes(key),
     );
-    if (polymerics) required.push("polymericsTurnDays");
-    if (externalTesting) required.push("externalTestingTurnDays");
-    if (otherProcess)
+    if (!partKit && polymerics) required.push("polymericsTurnDays");
+    if (!partKit && externalTesting) required.push("externalTestingTurnDays");
+    if (!partKit && otherProcess)
       required.push("otherSpecialProcess", "otherSpecialProcessTurnDays");
     const missing = required.filter((key) => !String(fields[key]).trim());
     if (missing.length || divisionMissing) {
@@ -10099,6 +10037,11 @@ function NewJobModal({
       setScanState(
         "Complete the red required fields before creating this job.",
       );
+      return;
+    }
+    if (partKit) {
+      const id = makeId("job");
+      onCreate(normalizeJob({id, entryMethod:"new-project", buildLevel:"PCBA", familyId:id, division, customer:fields.customer, jobNumber:fields.jobNumber, ksid:fields.ksid, pnName:fields.pnName, pn:fields.pn, rev:fields.rev, quantity:fields.quantity, projectType:"Part Kit", contact:fields.contact, dueDate:fields.customerDueDate, customerDueDate:fields.customerDueDate, poNumber:fields.poNumber, quoteNumber:fields.quoteNumber, status:"Waiting on Parts", specialProcesses:[], otherSpecialProcess:"", otherSpecialProcessTurnDays:0, faiReportTurnDays:0, polymericsOptions:[], createdDate:fields.createdDate, fabricationDockDate:"", pcbDockDate:"", pcbArrived:false, fabricationTurnDays:0, assemblyTurnDays:0, polymericsTurnDays:0, externalTestingTurnDays:0, allPartsReceivedDate:"", noShortageList:false, acceptedPartials:false, partialDeliveries:[], smtDays:0, workflowCompleted:["project-creation"], shortages:[], notes:fields.initialNote ? [{id:makeId("note"), date:fields.createdDate, createdAt:new Date().toISOString(), text:fields.initialNote}] : []}));
       return;
     }
     if (mechanicalBuild) {
@@ -10262,6 +10205,7 @@ function NewJobModal({
       otherSpecialProcessTurnDays: otherProcess
         ? Number(fields.otherSpecialProcessTurnDays)
         : 0,
+      faiReportTurnDays: faiReport ? Math.max(0, Number(fields.faiReportTurnDays) || 0) : 0,
       polymericsOptions: selectedPoly,
       createdDate: fields.createdDate,
       fabricationDockDate: "",
@@ -10458,7 +10402,7 @@ function NewJobModal({
     >
       <form
         className={`modal-card new-job-modal enhanced-job-form ${
-          mechanicalBuild ? "mechanical-mode" : ""
+          partKit ? "part-kit-mode" : mechanicalBuild ? "mechanical-mode" : ""
         } ${presetJobDrafts.length ? "preset-family-mode" : ""}`}
         onSubmit={submit}
         noValidate
@@ -10858,7 +10802,7 @@ function NewJobModal({
           </label>
           <label className={fieldClass("projectType")}>
             Project Type {missingMark("projectType")}
-            <select
+            <select aria-label="Project Type"
               value={fields.projectType}
               onChange={(event) =>
                 setField("projectType", event.target.value as ProjectType)
@@ -10905,6 +10849,7 @@ function NewJobModal({
             Status {missingMark("status")}
             <select
               value={fields.status}
+              disabled={partKit}
               onChange={(event) =>
                 setField("status", event.target.value as JobStatus)
               }
@@ -10924,6 +10869,7 @@ function NewJobModal({
             />
           </label>
         </div>
+        {partKit && <p className="part-kit-info">Part Kit: no fabrication, PCB, or assembly turn time. The job completes when all shortage components are received.</p>}
         <section className="turn-time-section">
           <div>
             <p className="section-kicker">Business-day calculator</p>
@@ -11062,6 +11008,11 @@ function NewJobModal({
                 business days
               </label>
             </div>
+          )}
+          {faiReport && (
+            <div className="special-process-detail"><label>FAI Report Turn Time
+              <BufferedInput type="number" min="0" value={fields.faiReportTurnDays ?? ""} onChange={event => setField("faiReportTurnDays", event.target.value)} /> business days
+            </label></div>
           )}
           {externalTesting && (
             <div className="special-process-detail">
@@ -11258,7 +11209,7 @@ function NewJobModal({
             Cancel
           </button>
           <button className="button primary">
-            <Plus size={16} /> Create Project Family
+            <Plus size={16} /> {partKit ? "Create Part Kit" : "Create Project Family"}
           </button>
         </div>
       </form>
@@ -11401,7 +11352,7 @@ function LinkedBuildDraftCard({
         <label>
           Project Type
           <select value={draft.fields.projectType} onChange={(event) => set("projectType", event.target.value as ProjectType)}>
-            {projectTypes.map((item) => <option key={item}>{item}</option>)}
+            {projectTypes.filter(item => item !== "Part Kit").map((item) => <option key={item}>{item}</option>)}
           </select>
         </label>
         <label className={required("contact")}>
@@ -11483,6 +11434,7 @@ function JobDrawer({
   const shortageUploadRef = useRef<HTMLInputElement>(null);
   const shortageDue = addBusinessDays(job.createdDate, 2);
   const buildLevel = jobBuildLevel(job);
+  const partKit = isPartKit(job);
   const familyJobs = [
     job,
     ...linkedJobsFor(job, jobs),
@@ -11517,6 +11469,7 @@ function JobDrawer({
                 : candidateLevel === "CCA" || candidateLevel === "PCBA";
             return (
               candidate.id !== job.id &&
+              !isPartKit(candidate) &&
               validInputLevel &&
               !linkedFamilyIds.has(candidate.id) &&
               candidate.division === job.division &&
@@ -11676,8 +11629,10 @@ function JobDrawer({
   const assemblyInputsReady = buildableQuantity > 0;
   const mechanicalTimelineStarted = Boolean(job.mechanicalAssemblyStartDate);
   const awaitingPcbaRule = "Not Set - Awaiting PCBAs";
-  const milestones: Milestone[] =
-    buildLevel === "PCBA"
+  const milestones: Milestone[] = partKit ? [
+    {...pcbaMilestones[0], locked:true},
+    {key:"shortage-list", name:"Shortage List", date:job.allPartsReceivedDate || shortageDue, rule:"Completes automatically when all shortage items are received", done:job.status === "Complete", locked:true},
+  ] : buildLevel === "PCBA"
       ? pcbaMilestones
       : [
           {
@@ -11766,6 +11721,7 @@ function JobDrawer({
       ...(key === "kitting" && completed
         ? { allPartsReceivedDate: "" }
         : {}),
+      ...(key === "kitting" && !completed && ["Waiting on Parts", "Kitting", "On Hold"].includes(job.status) ? { status: "SMT" as JobStatus } : {}),
       ...(key === "smt" && !completed ? { status: "TH ASSY" as JobStatus } : {}),
       ...(key === "krypton-dock"
         ? { status: completed ? "Shipping QC" : "Complete" }
@@ -12171,7 +12127,7 @@ function JobDrawer({
       className="drawer-layer"
       onMouseDown={(event) => event.target === event.currentTarget && onClose()}
     >
-      <aside className={`job-drawer ${buildLevel !== "PCBA" ? "mechanical-job-drawer" : ""}`}>
+      <aside className={`job-drawer ${partKit ? "part-kit-drawer" : buildLevel !== "PCBA" ? "mechanical-job-drawer" : ""}`}>
         <div className="drawer-header">
           <div>
             <p className="section-kicker">
@@ -12180,7 +12136,7 @@ function JobDrawer({
             <div className="job-title-with-level">
               <h2>Job #{job.jobNumber}</h2>
               <span className={`build-level-badge ${buildLevel.toLowerCase()}`}>
-                {buildLevel}
+                {partKit ? "Part Kit" : buildLevel}
               </span>
             </div>
             <span>
@@ -12317,7 +12273,7 @@ function JobDrawer({
                     onUpdate({ projectType: event.target.value as ProjectType })
                   }
                 >
-                  {projectTypes.map((type) => (
+                  {projectTypes.filter(type => partKit ? type === "Part Kit" : type !== "Part Kit").map((type) => (
                     <option key={type}>{type}</option>
                   ))}
                 </select>
@@ -12512,6 +12468,7 @@ function JobDrawer({
               Status filter value
               <select
                 value={job.status}
+                disabled={partKit && job.status === "Complete"}
                 onChange={(event) => {
                   const status = event.target.value as JobStatus;
                   onUpdate({
@@ -12533,7 +12490,7 @@ function JobDrawer({
                 }}
               >
                 {Array.from(new Set([
-                  ...jobStatuses,
+                  ...(partKit ? ["Waiting on Parts", "On Hold", ...(job.status === "Complete" ? ["Complete"] : [])] : jobStatuses),
                   ...orderedSpecialProcesses(job).map((process) =>
                     specialProcessLabel(job, process),
                   ),
@@ -12542,7 +12499,7 @@ function JobDrawer({
                 ))}
               </select>
             </label>
-            {buildLevel === "PCBA" && linkedMechanicalJobs.length > 0 ? (
+            {!partKit && buildLevel === "PCBA" && linkedMechanicalJobs.length > 0 ? (
               <div className="quantity-release-panel">
                 <div className="quantity-summary-grid">
                   <div><small>Total QTY</small><strong>{job.quantity || "0"}</strong></div>
@@ -12685,7 +12642,7 @@ function JobDrawer({
                 </div>
               </div>
             ) : null}
-            {buildLevel === "PCBA" && linkedMechanicalJobs.length === 0 && <label className="accepted-partials-toggle">
+            {!partKit && buildLevel === "PCBA" && linkedMechanicalJobs.length === 0 && <label className="accepted-partials-toggle">
               <BufferedInput
                 type="checkbox"
                 checked={job.acceptedPartials}
@@ -12697,7 +12654,7 @@ function JobDrawer({
                 <strong>Accepted Partials</strong>
               </span>
             </label>}
-            {buildLevel === "PCBA" && linkedMechanicalJobs.length === 0 && job.acceptedPartials && (
+            {!partKit && buildLevel === "PCBA" && linkedMechanicalJobs.length === 0 && job.acceptedPartials && (
               <div className="partial-deliveries">
                 <div className="partial-quantity-summary" aria-live="polite">
                   <span><small>Project QTY</small><strong>{quantityNumber(job.quantity)}</strong></span>
@@ -12841,7 +12798,7 @@ function JobDrawer({
                   }
                 />
               </label>
-              {buildLevel === "PCBA" && (
+              {!partKit && buildLevel === "PCBA" && (
                 <label>
                   Fabrication turn days
                   <BufferedInput
@@ -12860,7 +12817,7 @@ function JobDrawer({
                   />
                 </label>
               )}
-              <label>
+              {!partKit && <label>
                 {buildLevel === "PCBA" ? "Assembly turn days" : "Mechanical assembly turn days"}
                 <BufferedInput
                   type="number"
@@ -12876,8 +12833,8 @@ function JobDrawer({
                     });
                   }}
                 />
-              </label>
-              {buildLevel === "PCBA" && (
+              </label>}
+              {!partKit && buildLevel === "PCBA" && (
                 <label>
                   SMT days
                   <select
@@ -12895,7 +12852,7 @@ function JobDrawer({
                 </label>
               )}
             </div>
-            {buildLevel === "PCBA" && (
+            {!partKit && buildLevel === "PCBA" && (
             <div className="pcb-dock-subsection">
               <div>
                 <p className="section-kicker">Fabrication sub-section</p>
@@ -12976,7 +12933,7 @@ function JobDrawer({
             </div>
             )}
           </section>
-          {buildLevel === "PCBA" && (
+          {!partKit && buildLevel === "PCBA" && (
           <section className="drawer-section">
             <div className="drawer-section-title">
               <h3>Special processes</h3>
@@ -13108,6 +13065,12 @@ function JobDrawer({
                   business days
                 </label>
               )}
+              {job.specialProcesses.includes("FAI Report") && <label>FAI Report Turn Time
+                <BufferedInput type="number" min="0" value={job.faiReportTurnDays ?? 0} onChange={event => {
+                  const change = {faiReportTurnDays: Math.max(0, Number(event.target.value) || 0)};
+                  onUpdate({...change, dueDate: calculatedJobDueDate(job, change)});
+                }} /> business days
+              </label>}
               {job.specialProcesses.includes("Other") && (
                 <label>
                   Other Process Turn Time

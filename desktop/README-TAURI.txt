@@ -1,4 +1,4 @@
-Krypton Solutions OOR 83.0.0 for Windows 11 x64
+Krypton Solutions OOR 84.0.0 for Windows 11 x64
 Rebuilt from Version 69 with the requested Version 70–83 changes.
 
 Open Overview and click Weekly Report below the overview summary cards.
@@ -35,3 +35,5 @@ Use the installer under Installer, or run Portable/KryptonOOR.exe.
 The application identifier and existing job storage keys are retained.
 Export a complete backup before moving between computers.
 Offline OCR and the offline WebView2 installer remain included.
+
+Version 84: Kitting completion advances to SMT; customer OOR worksheets and inline Job Excel Format selection; shortage-only Part Kit projects; FAI/Other process turnaround; faster calendar/date edits; and customer shortage clipboard message with Pending rows highlighted yellow.
