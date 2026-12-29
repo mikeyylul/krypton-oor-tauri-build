@@ -250,7 +250,7 @@ for (const fragment of [
 if (!desktopSource.includes('` Rev ${subjectRevision}`') || desktopSource.includes('`/Rev ${subjectJob.rev}`')) {
   throw new Error("Project-confirmation subjects must format the identity as PN Rev without a slash.");
 }
-if (config.version !== "84.0.0") {
-  throw new Error("The Windows package version must be 84.0.0.");
+if (config.version !== "84.1.0") {
+  throw new Error("The Windows package version must be 84.1.0.");
 }
 console.log("Validated Version 83 backup round-trip and manual email-draft behavior.");

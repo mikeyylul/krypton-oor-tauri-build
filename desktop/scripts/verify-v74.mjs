@@ -335,6 +335,8 @@ try {
   await page.getByRole("button", { name: /Test Customer 000/ }).click();
   const completedSection = page.locator(".completed-jobs-section");
   assert.match(await completedSection.locator("summary").innerText(), /Completed\s+1/);
+  assert.equal(await page.getByLabel("Select Job #91000", {exact:true}).count(),0);
+  await page.getByRole("button", { name: "Job Excel Format", exact: true }).click();
   assert.equal(await page.getByLabel("Select Job #91000", {exact:true}).count(),1);
   assert.equal(await page.getByLabel("Select Job #91004", {exact:true}).count(),0,"Completed jobs stay out of Job Excel Format");
   await page.getByLabel("Select Job #91000", {exact:true}).check();

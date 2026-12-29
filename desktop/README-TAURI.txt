@@ -1,4 +1,4 @@
-Krypton Solutions OOR 84.0.0 for Windows 11 x64
+Krypton Solutions OOR 84.1.0 for Windows 11 x64
 Rebuilt from Version 69 with the requested Version 70–83 changes.
 
 Open Overview and click Weekly Report below the overview summary cards.
@@ -37,3 +37,5 @@ Export a complete backup before moving between computers.
 Offline OCR and the offline WebView2 installer remain included.
 
 Version 84: Kitting completion advances to SMT; customer OOR worksheets and inline Job Excel Format selection; shortage-only Part Kit projects; FAI/Other process turnaround; faster calendar/date edits; and customer shortage clipboard message with Pending rows highlighted yellow.
+
+Version 84.1: Job Excel Format starts in normal layout; click once to show selection controls, then click again to copy selected active jobs and restore the layout, or exit without copying if no jobs are selected.

@@ -3451,7 +3451,7 @@ export default function Home() {
           <div>
             <p className="eyebrow">Krypton Solutions OOR</p>
             <h1>{title}</h1>
-            <p className="date-line">Version 84 · {dateLabel(chicagoDateKey())}</p>
+            <p className="date-line">Version 84.1 · {dateLabel(chicagoDateKey())}</p>
           </div>
           <div className="topbar-actions">
             {(activeView === "commercial" || activeView === "aerospace") && (
@@ -3933,7 +3933,9 @@ function DivisionView({
 }) {
   const [folderStatus, setFolderStatus] = useState<"All" | JobStatus>("All");
   const [jobSearch, setJobSearch] = useState("");
+  const [jobExcelSelectionMode, setJobExcelSelectionMode] = useState(false);
   const [selectedJobExcelIds, setSelectedJobExcelIds] = useState<string[]>([]);
+  const [jobExcelCopying, setJobExcelCopying] = useState(false);
   const [showNoFollowUps, setShowNoFollowUps] = useState(false);
   const [noFollowUpIds, setNoFollowUpIds] = useState<string[]>([]);
   const [noFollowUpSearch, setNoFollowUpSearch] = useState("");
@@ -3944,7 +3946,10 @@ function DivisionView({
   const activeCustomerJobs = customerJobs.filter(
     (job) => job.status !== "Complete",
   );
-  useEffect(() => setSelectedJobExcelIds([]), [customer, division]);
+  useEffect(() => {
+    setSelectedJobExcelIds([]);
+    setJobExcelSelectionMode(false);
+  }, [customer, division]);
 
   async function exportCustomerOor() {
     if (!customer) return;
@@ -3998,6 +4003,15 @@ function DivisionView({
     );
   }
 
+  async function toggleJobExcelFormat() {
+    if (!jobExcelSelectionMode) {
+      setSelectedJobExcelIds([]);
+      setJobExcelSelectionMode(true);
+      return;
+    }
+    await copyJobExcelFormat();
+  }
+
   async function copyJobExcelFormat() {
     const selectedJobs = activeCustomerJobs
       .filter((job) => selectedJobExcelIds.includes(job.id))
@@ -4005,7 +4019,8 @@ function DivisionView({
         a.jobNumber.localeCompare(b.jobNumber, undefined, { numeric: true }),
       );
     if (!selectedJobs.length) {
-      notify("Select at least one job to copy.");
+      setSelectedJobExcelIds([]);
+      setJobExcelSelectionMode(false);
       return;
     }
     const rows = selectedJobs.map((job) => {
@@ -4061,6 +4076,7 @@ function DivisionView({
       headers.join("\t"),
       ...rows.map((row) => headers.map((header) => row[header]).join("\t")),
     ].join("\n");
+    setJobExcelCopying(true);
     try {
       if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
         await navigator.clipboard.write([
@@ -4073,9 +4089,12 @@ function DivisionView({
         await navigator.clipboard.writeText(plain);
       }
       setSelectedJobExcelIds([]);
+      setJobExcelSelectionMode(false);
       notify(`${selectedJobs.length} ${customer} job${selectedJobs.length === 1 ? "" : "s"} copied in Job Excel Format.`);
     } catch {
       notify("Copy was blocked by the browser. Please try again.");
+    } finally {
+      setJobExcelCopying(false);
     }
   }
 
@@ -4186,7 +4205,7 @@ function DivisionView({
   const completed = matchingJobs.filter((job) => job.status === "Complete");
   const selectable = [...onSchedule, ...onProduction];
   const selectedCount = activeCustomerJobs.filter(job => selectedJobExcelIds.includes(job.id)).length;
-  const selectionProps = customer ? {
+  const selectionProps = customer && jobExcelSelectionMode ? {
     selectedIds: selectedJobExcelIds,
     onSelect: (id: string, checked: boolean) => setSelectedJobExcelIds(current => checked ? Array.from(new Set([...current,id])) : current.filter(value => value !== id)),
   } : {};
@@ -4205,7 +4224,7 @@ function DivisionView({
           <button className="button secondary" onClick={customer ? exportCustomerOor : copyProductionAgenda}>
             {customer ? <Download size={17} /> : <Copy size={17} />} {customer ? customer + " OOR" : "Copy Production Agenda"}
           </button>
-          {customer && <button className="button secondary" onClick={copyJobExcelFormat} disabled={!selectedJobExcelIds.some(id => activeCustomerJobs.some(job => job.id === id))}>
+          {customer && <button className={`button ${jobExcelSelectionMode ? "primary" : "secondary"}`} type="button" aria-pressed={jobExcelSelectionMode} title={jobExcelSelectionMode ? (selectedCount ? "Copy selected jobs and exit selection mode" : "Exit selection mode") : "Select jobs to copy"} onClick={toggleJobExcelFormat} disabled={jobExcelCopying}>
             <FileSpreadsheet size={17} /> Job Excel Format
           </button>}
           {customer && (
@@ -4275,7 +4294,7 @@ function DivisionView({
               )}
             </div>
           </div>
-          {customer && <div className="inline-job-selection">
+          {customer && jobExcelSelectionMode && <div className="inline-job-selection">
             <button className="button secondary small" type="button" onClick={() => setSelectedJobExcelIds(current => Array.from(new Set([...current,...selectable.map(job => job.id)])))} disabled={!selectable.length}>Select all shown</button>
             <button className="button secondary small" type="button" onClick={() => setSelectedJobExcelIds([])} disabled={!selectedCount}>Clear selection</button>
             <span aria-live="polite">{selectedCount} selected</span>
