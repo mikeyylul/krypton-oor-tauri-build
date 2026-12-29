@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import XLSX from "xlsx";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -151,12 +152,12 @@ for (const fragment of [
   "Select all shown",
   "selectedJobExcelIds",
   "exportCustomerOor",
-  "On Schedule Jobs",
-  "On Production Jobs",
+  "brandedCustomerOor",
+  "Refer to Project Confirmation Shortage List",
   "reconcilePartKit",
   "FAI Report Turn Time",
   "pending-row",
-  '"Krypton Dock Date": dateLabel(jobKryptonDockDate(job))',
+  '"Krypton Dock Date": dateLabel(jobKryptonDockDate(job, jobs))',
   'Completed jobs are kept in this section and excluded from Job Excel Format.',
   "Delete All Components",
   'job.status !== "Complete" && !job.excludeFromFollowUps',
@@ -183,7 +184,7 @@ for (const fragment of [
 ]) {
   if (!rustSource.includes(fragment)) throw new Error("Missing native Windows export behavior: " + fragment);
 }
-if (!desktopSource.includes('options.nativeCommand ?? "save_export_file"')) {
+if (!desktopSource.includes('nativeCommand: "save_export_file" | "save_backup_file" = "save_export_file"')) {
   throw new Error("Excel exports must use the native Windows save command");
 }
 if (!desktopSource.includes('{ nativeCommand: "save_backup_file" }')) {
@@ -250,7 +251,13 @@ for (const fragment of [
 if (!desktopSource.includes('` Rev ${subjectRevision}`') || desktopSource.includes('`/Rev ${subjectJob.rev}`')) {
   throw new Error("Project-confirmation subjects must format the identity as PN Rev without a slash.");
 }
-if (config.version !== "84.1.0") {
-  throw new Error("The Windows package version must be 84.1.0.");
+if (config.version !== "85.0.0") {
+  throw new Error("The Windows package version must be 85.0.0.");
 }
 console.log("Validated Version 83 backup round-trip and manual email-draft behavior.");
+
+const oorModule = readText(path.join(desktopRoot,"src/customerOor.ts"));
+const webOor = readText(path.join(siteRoot,"app/customerOor.ts"));
+if (oorModule !== webOor) throw new Error("Branded OOR template parity failed");
+const oorTemplate = XLSX.read(Buffer.from(oorModule.match(/const TEMPLATE = "([A-Za-z0-9+/=]+)";/)[1],"base64"));
+if (oorTemplate.SheetNames.join("|") !== "On Schedule Jobs|On Production Jobs") throw new Error("Invalid branded OOR tabs");

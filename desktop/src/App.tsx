@@ -33,6 +33,7 @@ import {
   X,
 } from "lucide-react";
 import * as XLSX from "xlsx";
+import { brandedCustomerOor, oorExcelDate } from "./customerOor";
 import {
   ComponentProps,
   useId,
@@ -241,8 +242,12 @@ async function downloadWrappedWorkbook(
   const bytes = new Uint8Array(cfb.write(archive, {
     type: "buffer", fileType: "zip", compression: false,
   }));
+  return saveWorkbookBytes(bytes, filename, options.nativeCommand);
+}
+
+async function saveWorkbookBytes(bytes: Uint8Array, filename: string, nativeCommand: "save_export_file" | "save_backup_file" = "save_export_file"): Promise<boolean | string | null> {
   const nativeSave = desktopInvoke<string | null>(
-    options.nativeCommand ?? "save_export_file",
+    nativeCommand,
     {
       defaultName: filename,
       contentsBase64: bytesToBase64(bytes),
@@ -286,7 +291,7 @@ type ProjectType =
 type JobStatus =
   | "On Hold"
   | "Waiting on Parts"
-  | "Waiting for PCBA"
+  | "Waiting for PCBAs"
   | "Waiting for CCAs"
   | "Ready for Mechanical Assembly"
   | "Mechanical Assembly"
@@ -397,6 +402,7 @@ type MechanicalShipment = {
   mechanicalTurnDays: number;
   dockDateOverride: string;
   completed: boolean;
+  workflowCompleted?: string[];
   trackingInformation: string;
 };
 type ShortageItem = {
@@ -440,6 +446,7 @@ type Job = {
   specialProcesses: string[];
   specialProcessOrder?: string[];
   mechanicalAssemblyStartDate?: string;
+  mechanicalStatusManuallySet?: boolean;
   otherSpecialProcess: string;
   otherSpecialProcessTurnDays: number;
   faiReportTurnDays?: number;
@@ -531,7 +538,7 @@ const projectTypes: ProjectType[] = [
 const jobStatuses: JobStatus[] = [
   "On Hold",
   "Waiting on Parts",
-  "Waiting for PCBA",
+  "Waiting for PCBAs",
   "Waiting for CCAs",
   "Ready for Mechanical Assembly",
   "Mechanical Assembly",
@@ -543,6 +550,14 @@ const jobStatuses: JobStatus[] = [
   "Testing",
   "Rework",
   "Shipping QC",
+  "Complete",
+];
+const mechanicalJobStatuses: JobStatus[] = [
+  "Waiting for PCBAs",
+  "Waiting for CCAs",
+  "Ready for Mechanical Assembly",
+  "Mechanical Assembly",
+  "Testing",
   "Complete",
 ];
 const productionAgendaStatuses: JobStatus[] = [
@@ -722,7 +737,7 @@ function projectConfirmationDraft(jobs: Job[]) {
   const tableRows = orderedJobs
     .map((job) => {
       const level = jobBuildLevel(job);
-      const dockDate = jobKryptonDockDate(job);
+      const dockDate = jobKryptonDockDate(job, jobs);
       const dockLabel =
         dockDate
           ? confirmationDateLabel(dockDate)
@@ -1158,7 +1173,30 @@ function specialProcessDays(job: Job, process: string) {
   return 0;
 }
 
-function mechanicalKryptonDockDate(job: Job) {
+function mechanicalShipmentDates(job: Job, jobs: Job[]) {
+  const inputs = linkedJobsFor(job, jobs).filter(candidate => {
+    const level = jobBuildLevel(candidate);
+    const usable = !isPartKit(candidate) && (level === "PCBA" || (jobBuildLevel(job) === "LRU" && level === "CCA"));
+    const requirements = job.assemblyRequirements ?? [];
+    return usable && (!requirements.length || requirements.some(requirement =>
+      requirement.inputLevel === level && requirement.pn.trim().toLowerCase() === candidate.pn.trim().toLowerCase() &&
+      (!requirement.rev || requirement.rev.trim().toLowerCase() === candidate.rev.trim().toLowerCase())));
+  });
+  const actualRelease = latestDate(inputs.flatMap(candidate => candidate.quantityReleases ?? []).map(release => release.date));
+  const firstBase = actualRelease || job.mechanicalAssemblyStartDate || "";
+  return (job.mechanicalShipments ?? []).reduce<string[]>((dates, batch, index) => {
+    const base = index === 0 ? firstBase : dates[index - 1];
+    dates.push(batch.dockDateOverride || addBusinessDays(base, batch.mechanicalTurnDays));
+    return dates;
+  }, []);
+}
+
+function mechanicalKryptonDockDate(job: Job, jobs: Job[] = []) {
+  // Once shipment batches exist, their calculated/overridden dock dates are authoritative.
+  if (job.mechanicalShipments?.length) {
+    const dates = mechanicalShipmentDates(job, jobs);
+    return dates.every(Boolean) ? latestDate(dates) : "";
+  }
   if (!job.mechanicalAssemblyStartDate) return "";
   const partialDockDate = activePartialDockDate(job);
   if (partialDockDate) return partialDockDate;
@@ -1169,11 +1207,11 @@ function mechanicalKryptonDockDate(job: Job) {
   );
 }
 
-function jobKryptonDockDate(job: Job) {
+function jobKryptonDockDate(job: Job, jobs: Job[] = []) {
   if (isPartKit(job)) return partKitDockDate(job);
   return jobBuildLevel(job) === "PCBA"
     ? kryptonDockDate(job)
-    : mechanicalKryptonDockDate(job);
+    : mechanicalKryptonDockDate(job, jobs);
 }
 
 function materialsReadyDate(job: Job) {
@@ -1612,6 +1650,7 @@ function followUpItemsForJobs(jobs: Job[]): FollowUpItem[] {
 function normalizeJob(job: Job): Job {
   return {
     ...job,
+    status: normalizeMechanicalStatus(job),
     entryMethod: job.entryMethod === "old-data" ? "old-data" : "new-project",
     buildLevel: job.buildLevel ?? "PCBA",
     familyId: job.familyId ?? job.id,
@@ -1646,6 +1685,7 @@ function normalizeJob(job: Job): Job {
       mechanicalTurnDays: Math.max(0, Number(shipment.mechanicalTurnDays) || 0),
       dockDateOverride: shipment.dockDateOverride ?? "",
       completed: shipment.completed ?? false,
+      workflowCompleted: Array.isArray(shipment.workflowCompleted) ? shipment.workflowCompleted : [],
       trackingInformation: shipment.trackingInformation ?? "",
     })),
     specialProcesses: Array.isArray(job.specialProcesses)
@@ -1965,25 +2005,29 @@ function assemblyShortagesReady(job: Job) {
   );
 }
 
-function automaticAssemblyStatus(job: Job, jobs: Job[]) {
+function normalizeMechanicalStatus(job: Job): JobStatus {
   const level = jobBuildLevel(job);
-  if (level === "PCBA" || job.status === "Complete" || job.status === "On Hold") {
-    return job.status;
-  }
-  if (
-    job.status === "Mechanical Assembly" ||
-    job.status === "Shipping QC" ||
-    job.workflowCompleted.includes("mechanical-assembly")
-  ) {
-    return job.status;
-  }
+  if ((job.status as string) === "Waiting for PCBA") return "Waiting for PCBAs";
+  if (level === "PCBA" || mechanicalJobStatuses.includes(job.status)) return job.status;
+  if (job.status === "Shipping QC" || job.workflowCompleted?.includes("mechanical-assembly")) return "Testing";
+  if (job.mechanicalAssemblyStartDate) return "Mechanical Assembly";
+  return level === "CCA" ? "Waiting for PCBAs" : "Waiting for CCAs";
+}
+
+function automaticAssemblyStatus(job: Job, jobs: Job[]): JobStatus {
+  const level = jobBuildLevel(job);
+  if (level === "PCBA") return job.status;
+  const status = normalizeMechanicalStatus(job);
+  if (status === "Complete" || status === "Mechanical Assembly" || status === "Testing" ||
+      (job.mechanicalStatusManuallySet && mechanicalJobStatuses.includes(status))) return status;
+  if (job.workflowCompleted.includes("mechanical-assembly")) return "Testing";
   const progress = assemblyRequirementProgress(job, jobs);
-  const inputsReady =
-    progress.length > 0 && progress.every((requirement) => requirement.complete);
-  if (inputsReady && assemblyShortagesReady(job)) {
-    return "Ready for Mechanical Assembly" as JobStatus;
+  if (progress.length > 0 && progress.every(item => item.complete) && assemblyShortagesReady(job)) {
+    return "Ready for Mechanical Assembly";
   }
-  return (level === "CCA" ? "Waiting for PCBA" : "Waiting for CCAs") as JobStatus;
+  if (progress.some(item => !item.complete && item.requirement.inputLevel === "PCBA")) return "Waiting for PCBAs";
+  if (progress.some(item => !item.complete && item.requirement.inputLevel === "CCA")) return "Waiting for CCAs";
+  return level === "CCA" ? "Waiting for PCBAs" : "Waiting for CCAs";
 }
 
 function applyStatusWorkflow(job: Job) {
@@ -2487,6 +2531,8 @@ export default function Home() {
       const previous = current.find((job) => job.id === id);
       const datedChange: Partial<Job> = {
         ...change,
+        ...(previous && jobBuildLevel(previous) !== "PCBA" && change.status && change.status !== previous.status &&
+          change.mechanicalStatusManuallySet === undefined ? { mechanicalStatusManuallySet: false } : {}),
         ...(change.status === "Complete" && previous?.status !== "Complete"
           ? { completedDate: chicagoDateKey() }
           : change.status && change.status !== "Complete" && previous?.status === "Complete"
@@ -2756,7 +2802,7 @@ export default function Home() {
             "Quote#": job.quoteNumber,
             "Current Status of Job": job.status,
             "Latest Note": excelReportText(latestNote(job)?.text ?? ""),
-            "Krypton Dock Date": excelDate(jobKryptonDockDate(job)),
+            "Krypton Dock Date": excelDate(jobKryptonDockDate(job, jobs)),
             "Special Notes": excelReportText(specialNotes(job)),
           }));
         const sheet = XLSX.utils.json_to_sheet(rows, {
@@ -2781,7 +2827,7 @@ export default function Home() {
       .sort((a, b) => a.customer.localeCompare(b.customer) || a.jobNumber.localeCompare(b.jobNumber, undefined, { numeric: true }));
     const completedRows = completedJobs.map((job) => {
       const note = latestNote(job);
-      const dockDate = jobKryptonDockDate(job);
+      const dockDate = jobKryptonDockDate(job, jobs);
       const completionDate = job.completedDate || note?.date || chicagoDateKey();
       const deliveryResult = !dockDate
         ? "Not Set"
@@ -3286,7 +3332,7 @@ export default function Home() {
           <div>
             <p className="eyebrow">Krypton Solutions OOR</p>
             <h1>{title}</h1>
-            <p className="date-line">Version 84.1 · {dateLabel(chicagoDateKey())}</p>
+            <p className="date-line">Version 85 · {dateLabel(chicagoDateKey())}</p>
           </div>
           <div className="topbar-actions">
             {(activeView === "commercial" || activeView === "aerospace") && (
@@ -3548,12 +3594,12 @@ function downloadWeeklyReport(jobs: Job[]) {
   ];
   const onScheduleJobs = openJobs
     .filter((job) => {
-      const dockDate = jobKryptonDockDate(job);
+      const dockDate = jobKryptonDockDate(job, jobs);
       return !dockDate || dockDate >= today;
     })
     .sort((a, b) =>
-      (jobKryptonDockDate(a) || "9999-12-31").localeCompare(
-        jobKryptonDockDate(b) || "9999-12-31",
+      (jobKryptonDockDate(a, jobs) || "9999-12-31").localeCompare(
+        jobKryptonDockDate(b, jobs) || "9999-12-31",
       ) || a.customer.localeCompare(b.customer) ||
       a.jobNumber.localeCompare(b.jobNumber, undefined, { numeric: true }),
     );
@@ -3576,7 +3622,7 @@ function downloadWeeklyReport(jobs: Job[]) {
           ? "Yes"
           : "No"
         : "Not Applicable",
-      shortageReportDate(jobKryptonDockDate(job)),
+      shortageReportDate(jobKryptonDockDate(job, jobs)),
     ]),
   ];
   const onScheduleSheet = XLSX.utils.aoa_to_sheet(onScheduleRows);
@@ -3664,7 +3710,7 @@ function Overview({
               View board <ChevronRight size={16} />
             </button>
           </div>
-          <JobTable jobs={sorted.slice(0, 6)} onOpen={onOpen} />
+          <JobTable allJobs={jobs} jobs={sorted.slice(0, 6)} onOpen={onOpen} />
         </section>
         <aside className="overview-rail">
           <section className="panel division-summary">
@@ -3768,7 +3814,10 @@ function DivisionView({
 }) {
   const [folderStatus, setFolderStatus] = useState<"All" | JobStatus>("All");
   const [jobSearch, setJobSearch] = useState("");
-  const [jobExcelSelectionMode, setJobExcelSelectionMode] = useState(false);
+  const jobExcelSelectionScope = customer ? JSON.stringify([division, customer]) : "";
+  const [jobExcelSelectionModeKey, setJobExcelSelectionModeKey] = useState("");
+  const jobExcelSelectionMode = Boolean(jobExcelSelectionScope) && jobExcelSelectionModeKey === jobExcelSelectionScope;
+  const setJobExcelSelectionMode = (enabled: boolean) => setJobExcelSelectionModeKey(enabled ? jobExcelSelectionScope : "");
   const [selectedJobExcelIds, setSelectedJobExcelIds] = useState<string[]>([]);
   const [jobExcelCopying, setJobExcelCopying] = useState(false);
   const [showNoFollowUps, setShowNoFollowUps] = useState(false);
@@ -3788,25 +3837,34 @@ function DivisionView({
 
   async function exportCustomerOor() {
     if (!customer) return;
-    const workbook = XLSX.utils.book_new();
-    const headers = ["Job#", "KSID", "PN Name", "PN# and Rev", "QTY", "PO#", "Level/Type"];
-    for (const [name, production] of [["On Schedule Jobs", false], ["On Production Jobs", true]] as const) {
-      const columns = [...headers, ...(production ? ["Status"] : []), "Krypton Dock Date", "My Last Comment"];
-      const items = activeCustomerJobs.filter(job => production ? job.status !== "Waiting on Parts" : job.status === "Waiting on Parts")
-        .sort((a,b) => jobKryptonDockDate(a).localeCompare(jobKryptonDockDate(b)) || a.jobNumber.localeCompare(b.jobNumber, undefined, {numeric:true}));
-      const rows = items.map(job => {
-        const latest = [...job.notes].sort((a,b) => (b.date+b.createdAt).localeCompare(a.date+a.createdAt))[0];
-        const rev = job.rev.trim().replace(/^rev(?:ision)?\s*/i, "");
-        return [job.jobNumber, job.ksid, job.pnName, [job.pn, rev ? "Rev " + rev : ""].filter(Boolean).join(" "), job.quantity !== "" && Number.isFinite(Number(job.quantity)) ? Number(job.quantity) : job.quantity, job.poNumber, jobLevelType(job), ...(production ? [job.status] : []), confirmationDateLabel(jobKryptonDockDate(job)), excelReportText(latest?.text || "")];
-      });
-      const sheet = XLSX.utils.aoa_to_sheet([columns, ...rows]);
-      sheet["!cols"] = columns.map(col => ({wch: col === "My Last Comment" ? 65 : col === "PN Name" || col === "PN# and Rev" ? 32 : col === "Status" || col === "Level/Type" ? 25 : 18}));
-      sheet["!autofilter"] = {ref: sheet["!ref"]!};
-      XLSX.utils.book_append_sheet(workbook, sheet, name);
-    }
     try {
-      const filename = customer.replace(/[<>:"/\\|?*]/g, "_") + " OOR " + chicagoDateKey() + ".xlsx";
-      const saved = await downloadWrappedWorkbook(workbook, filename);
+      const scheduleStatus = (job: Job) => ["Waiting on Parts", "Waiting for PCBAs", "Waiting for CCAs"].includes(job.status);
+      const sheets = [false,true].map(production => {
+        const items = activeCustomerJobs.filter(job => production ? !scheduleStatus(job) : scheduleStatus(job))
+          .sort((a,b) => (jobKryptonDockDate(a,jobs)||"9999").localeCompare(jobKryptonDockDate(b,jobs)||"9999") || a.jobNumber.localeCompare(b.jobNumber,undefined,{numeric:true}));
+        return items.map(job => {
+          const latest = [...job.notes].sort((a,b) => (b.date+b.createdAt).localeCompare(a.date+a.createdAt))[0];
+          const rev = job.rev.trim().replace(/^rev(?:ision)?\s*/i, "");
+          const material = job.shortages.filter(item=>!item.complete).map(item=>({
+            name: (item.pnNumber.trim() || "Manufacturer PN not set") + " (component)", date:item.dueDate
+          }));
+          if (!isPartKit(job) && jobBuildLevel(job)==="PCBA" && !job.pcbArrived) material.push({name:"PCB",date:job.pcbDockDate});
+          const latestDate = material.map(item=>item.date).filter(Boolean).sort().at(-1);
+          const lines = [];
+          if (latestDate) lines.push("Longest lead item: " + [...new Set(material.filter(item=>item.date===latestDate).map(item=>item.name))].join(", ") + ". ETA: " + confirmationDateLabel(latestDate) + ".");
+          const pending = [...new Set(material.filter(item=>!item.date).map(item=>item.name))];
+          if(pending.length) lines.push("Outstanding material: " + pending.join(", ") + ". ETA: Pending.");
+          if(!material.length) lines.push("Longest lead item: None outstanding.");
+          const reference = "\nRefer to Project Confirmation Shortage List";
+          const detail = excelReportText(lines.join("\n")).slice(0,32767-reference.length);
+          const noteBudget = 32767 - detail.length - reference.length - 1;
+          const comment = (latest?.text && noteBudget>0 ? latest.text.slice(0,noteBudget).replace(/[\uD800-\uDBFF]$/,"") + "\n" : "") + detail + reference;
+          return [job.jobNumber, job.ksid, job.pnName, [job.pn, rev ? "Rev " + rev : ""].filter(Boolean).join(" "), job.quantity !== "" && Number.isFinite(Number(job.quantity)) ? Number(job.quantity) : job.quantity, job.poNumber, jobLevelType(job), ...(production ? [job.status] : []), oorExcelDate(jobKryptonDockDate(job,jobs)), comment];
+        });
+      });
+      const date = chicagoDateKey();
+      const filename = customer.replace(/[<>:"/\\|?*]/g, "_") + " OOR " + date + ".xlsx";
+      const saved = await saveWorkbookBytes(brandedCustomerOor(customer,date,sheets),filename);
       if (saved) notify(customer + " OOR exported.");
     } catch { notify("Unable to save customer OOR. Please try again."); }
   }
@@ -3870,7 +3928,7 @@ function DivisionView({
         REV: job.rev,
         QTY: job.quantity,
         "Level/Type": jobLevelType(job),
-        "Krypton Dock Date": dateLabel(jobKryptonDockDate(job)),
+        "Krypton Dock Date": dateLabel(jobKryptonDockDate(job, jobs)),
         "Recent Note": latestNote?.text.replace(/\s+/g, " ").trim() ?? "",
       };
     });
@@ -4140,7 +4198,7 @@ function DivisionView({
               <em>{onSchedule.length}</em>
             </div>
             <p>Jobs waiting on parts</p>
-            <JobTable jobs={onSchedule} onOpen={onOpen} {...selectionProps} />
+            <JobTable allJobs={jobs} jobs={onSchedule} onOpen={onOpen} {...selectionProps} />
           </div>
           <div className="job-status-section on-production-section">
             <div className="job-status-section-heading">
@@ -4148,7 +4206,7 @@ function DivisionView({
               <em>{onProduction.length}</em>
             </div>
             <p>All active production statuses</p>
-            <JobTable jobs={onProduction} onOpen={onOpen} {...selectionProps} />
+            <JobTable allJobs={jobs} jobs={onProduction} onOpen={onOpen} {...selectionProps} />
           </div>
           <details className="completed-jobs-section">
             <summary>
@@ -4159,7 +4217,7 @@ function DivisionView({
             </summary>
             <div className="completed-jobs-content">
               <p>Completed jobs are kept in this section and excluded from Job Excel Format.</p>
-              <JobTable jobs={completed} onOpen={onOpen} />
+              <JobTable allJobs={jobs} jobs={completed} onOpen={onOpen} />
             </div>
           </details>
         </section>
@@ -4847,11 +4905,13 @@ function FollowUpListView({
 
 function JobTable({
   jobs,
+  allJobs = jobs,
   onOpen,
   selectedIds,
   onSelect,
 }: {
   jobs: Job[];
+  allJobs?: Job[];
   onOpen: (id: string) => void;
   selectedIds?: string[];
   onSelect?: (id: string, checked: boolean) => void;
@@ -4901,9 +4961,9 @@ function JobTable({
             </em>
           </span>
           <span
-            className={daysUntil(jobKryptonDockDate(job)) <= 3 ? "urgent" : ""}
+            className={daysUntil(jobKryptonDockDate(job, allJobs)) <= 3 ? "urgent" : ""}
           >
-            <strong>{dateLabel(jobKryptonDockDate(job))}</strong>
+            <strong>{dateLabel(jobKryptonDockDate(job, allJobs))}</strong>
             <small>Krypton Dock Date</small>
           </span>
           <ChevronRight size={17} />
@@ -5016,6 +5076,7 @@ function ShortagesView({
       {job ? (
         <ShortageEditor
           job={job}
+          jobs={jobs}
           onUpdate={(change) => updateJob(job.id, change)}
           onOpen={() => onOpen(job.id)}
           notify={notify}
@@ -5031,11 +5092,13 @@ function ShortagesView({
 
 function ShortageEditor({
   job,
+  jobs = [job],
   onUpdate,
   onOpen,
   notify,
 }: {
   job: Job;
+  jobs?: Job[];
   onUpdate: (change: Partial<Job>) => void;
   onOpen?: () => void;
   notify: (message: string) => void;
@@ -5194,7 +5257,7 @@ function ShortageEditor({
     const rowBackground = (row: typeof rows[number]) => row.className === "pending" ? "#fff2a8" : row.className === "customer-supplied" ? "#dbeafe" : row.className === "dock-impact" || row.className === "obsolete" ? "#fee2e2" : "#ffffff";
     const tableHtml = `<table style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:13px"><thead><tr>${["PN#", "QTY", "DUE DATE", "Additional Comments"].map((value) => `<th style="border:1px solid #aab4c4;padding:8px;text-align:left;background:#e9eef6">${value}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr style="background:${rowBackground(row)}">${[row.pn, row.qty, row.due, row.comments].map((value) => `<td style="border:1px solid #aab4c4;padding:8px;background-color:${rowBackground(row)}" bgcolor="${rowBackground(row)}">${String(value).replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]!)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     const pcbDate = job.pcbDockDate ? confirmationDateLabel(job.pcbDockDate) : "Not Set";
-    const dock = jobKryptonDockDate(job);
+    const dock = jobKryptonDockDate(job, jobs);
     const dockDate = dock ? confirmationDateLabel(dock) : "Not Set";
     const intro = [
       "This is the shortage list for this project.",
@@ -7041,7 +7104,7 @@ function linkedBuildDraft(level: BuildLevel, inherited: JobDraft): LinkedBuildDr
         level === "PCBA"
           ? "Waiting on Parts"
           : level === "CCA"
-            ? "Waiting for PCBA"
+            ? "Waiting for PCBAs"
             : "Waiting for CCAs",
       createdDate: inherited.createdDate || chicagoDateKey(),
       fabricationTurnDays: level === "PCBA" ? "0" : "0",
@@ -7079,6 +7142,7 @@ function matchingProjectType(value: unknown): "" | ProjectType {
 
 function matchingJobStatus(value: unknown): "" | JobStatus {
   const normalized = normalizeHeading(cleanImportedCell(value));
+  if (normalized === normalizeHeading("Waiting for PCBA")) return "Waiting for PCBAs";
   return jobStatuses.find((item) => normalizeHeading(item) === normalized) ?? "";
 }
 
@@ -8827,7 +8891,7 @@ function OldDataImportModal({
         current.buildLevel === "PCBA"
           ? (fields.status as JobStatus)
           : current.buildLevel === "CCA"
-            ? "Waiting for PCBA"
+            ? "Waiting for PCBAs"
             : "Waiting for CCAs",
       assemblyRecipeId: "",
       assemblyRequirements,
@@ -9503,7 +9567,7 @@ function NewJobModal({
             level === "PCBA"
               ? "Waiting on Parts"
               : level === "CCA"
-                ? "Waiting for PCBA"
+                ? "Waiting for PCBAs"
                 : "Waiting for CCAs",
           fabricationTurnDays: "0",
           assemblyTurnDays:
@@ -9575,7 +9639,7 @@ function NewJobModal({
       projectType: "Assembly Only",
       contact: recipe.contact,
       status:
-        recipe.outputLevel === "CCA" ? "Waiting for PCBA" : "Waiting for CCAs",
+        recipe.outputLevel === "CCA" ? "Waiting for PCBAs" : "Waiting for CCAs",
       createdDate: chicagoDateKey(),
       fabricationTurnDays: "0",
       assemblyTurnDays: String(defaultMechanicalAssemblyDays(recipe.outputLevel)),
@@ -10010,7 +10074,7 @@ function NewJobModal({
             (draft.level === "PCBA"
               ? "Waiting on Parts"
               : draft.level === "CCA"
-                ? "Waiting for PCBA"
+                ? "Waiting for PCBAs"
                 : "Waiting for CCAs"),
           specialProcesses: [],
           otherSpecialProcess: "",
@@ -10126,7 +10190,7 @@ function NewJobModal({
         customerDueDate: fields.customerDueDate,
         poNumber: fields.poNumber,
         quoteNumber: fields.quoteNumber,
-        status: mechanicalLevel === "CCA" ? "Waiting for PCBA" : "Waiting for CCAs",
+        status: mechanicalLevel === "CCA" ? "Waiting for PCBAs" : "Waiting for CCAs",
         specialProcesses: [],
         otherSpecialProcess: "",
         otherSpecialProcessTurnDays: 0,
@@ -10286,7 +10350,7 @@ function NewJobModal({
           draft.level === "PCBA"
             ? (draftFields.status as JobStatus)
             : draft.level === "CCA"
-              ? "Waiting for PCBA"
+              ? "Waiting for PCBAs"
               : "Waiting for CCAs",
         specialProcesses: [],
         otherSpecialProcess: "",
@@ -10710,7 +10774,7 @@ function NewJobModal({
                 setLinkedJobIds([]);
                 setMechanicalRecipeId("");
                 setField("projectType", event.target.checked ? "Assembly Only" : "New");
-                setField("status", event.target.checked ? "Waiting for PCBA" : "Waiting on Parts");
+                setField("status", event.target.checked ? "Waiting for PCBAs" : "Waiting on Parts");
               }}
             />
             <span>
@@ -10731,7 +10795,7 @@ function NewJobModal({
                         setMechanicalLevel(level);
                         setMechanicalRecipeId("");
                         setLinkedJobIds([]);
-                        setField("status", level === "CCA" ? "Waiting for PCBA" : "Waiting for CCAs");
+                        setField("status", level === "CCA" ? "Waiting for PCBAs" : "Waiting for CCAs");
                       }}
                     />
                     <strong>{level} Level</strong>
@@ -11508,18 +11572,25 @@ function JobDrawer({
   useEffect(() => {
     setCompletedQuantityDraft(String(job.completedQuantity ?? 0));
   }, [job.id, job.completedQuantity]);
-  const shipmentDates = (job.mechanicalShipments ?? []).reduce<string[]>((dates, batch, index) => {
-    const baseDate = index === 0 ? latestLinkedReleaseDate(job, jobs) : dates[index - 1];
-    dates.push(batch.dockDateOverride || addBusinessDays(baseDate, batch.mechanicalTurnDays));
-    return dates;
-  }, []);
+  const shipmentDates = mechanicalShipmentDates(job, jobs);
+  const hasMechanicalShipments = Boolean(job.mechanicalShipments?.length);
+  const activeMechanicalShipment = (job.mechanicalShipments ?? [])
+    .map((batch, index) => ({ batch, index, date: shipmentDates[index] || "" }))
+    .filter(({ batch }) => !batch.completed)
+    .sort((a, b) => (a.date || "9999-12-31").localeCompare(b.date || "9999-12-31") || a.index - b.index)[0];
+  const allMechanicalShipmentsCompleted = hasMechanicalShipments && !activeMechanicalShipment;
+  const completedScheduleDate = allMechanicalShipmentsCompleted && remainingQuantity === 0 ? latestDate(shipmentDates) : "";
+  const mechanicalWorkflowCompleted = activeMechanicalShipment?.batch.workflowCompleted ?? [];
+  const activeShipmentLabel = activeMechanicalShipment ? `Shipment ${activeMechanicalShipment.index + 1}` : "";
   const readyDate = materialsReadyDate(job);
   const kittingDue = addBusinessDays(readyDate, 1);
   const smtDue = addBusinessDays(kittingDue, job.smtDays);
   const assemblyDue = addBusinessDays(readyDate, job.assemblyTurnDays);
-  const mechanicalAssemblyDue = job.mechanicalAssemblyStartDate
-    ? addBusinessDays(job.mechanicalAssemblyStartDate, job.assemblyTurnDays)
-    : "";
+  const mechanicalAssemblyDue = hasMechanicalShipments
+    ? (activeMechanicalShipment?.date || completedScheduleDate)
+    : job.mechanicalAssemblyStartDate
+      ? addBusinessDays(job.mechanicalAssemblyStartDate, job.assemblyTurnDays)
+      : "";
   let processCursor = buildLevel === "PCBA" ? assemblyDue : mechanicalAssemblyDue;
   const specialProcessSchedule = orderedSpecialProcesses(job).map((process) => {
     processCursor = processCursor
@@ -11533,16 +11604,7 @@ function JobDrawer({
       date: processCursor,
     };
   });
-  const computedKryptonDockDate =
-    buildLevel === "PCBA"
-      ? kryptonDockDate(job)
-      : !job.mechanicalAssemblyStartDate
-        ? ""
-        : activePartialDockDate(job) ||
-        job.kryptonDockDateOverride ||
-        shipmentDates.at(-1) ||
-        processCursor ||
-        mechanicalAssemblyDue;
+  const computedKryptonDockDate = jobKryptonDockDate(job, jobs);
   type Milestone = {
     key: string;
     name: string;
@@ -11692,46 +11754,68 @@ function JobDrawer({
                 ? "CCA Mechanical Assembly"
                 : "LRU Mechanical Assembly",
             date: mechanicalAssemblyDue,
-            rule: mechanicalTimelineStarted
-              ? `${(job.mechanicalShipments ?? []).length} scheduled shipment batch${(job.mechanicalShipments ?? []).length === 1 ? "" : "es"}`
-              : awaitingPcbaRule,
-            done:
-              job.workflowCompleted.includes("mechanical-assembly") ||
-              job.status === "Complete",
-            locked:
-              !job.workflowCompleted.includes("mechanical-assembly") &&
-              (!assemblyInputsReady || !assemblyShortagesReady(job)),
+            rule: hasMechanicalShipments
+              ? activeMechanicalShipment
+                ? `${activeShipmentLabel}: ${activeMechanicalShipment.batch.mechanicalTurnDays} business day${activeMechanicalShipment.batch.mechanicalTurnDays === 1 ? "" : "s"} (MECH Turn Time)`
+                : "All scheduled shipments completed"
+              : mechanicalTimelineStarted
+                ? `${job.assemblyTurnDays} business day${job.assemblyTurnDays === 1 ? "" : "s"} (no split shipments scheduled)`
+                : awaitingPcbaRule,
+            done: hasMechanicalShipments
+              ? allMechanicalShipmentsCompleted || mechanicalWorkflowCompleted.includes("mechanical-assembly")
+              : job.workflowCompleted.includes("mechanical-assembly") || job.status === "Complete",
+            locked: hasMechanicalShipments
+              ? !activeMechanicalShipment || (!mechanicalWorkflowCompleted.includes("mechanical-assembly") && (!assemblyInputsReady || !assemblyShortagesReady(job)))
+              : !job.workflowCompleted.includes("mechanical-assembly") && (!assemblyInputsReady || !assemblyShortagesReady(job)),
           },
           ...specialProcessSchedule.map((item, index) => ({
             key: item.key,
             name: item.name,
-            date: mechanicalTimelineStarted ? item.date : "",
-            rule: mechanicalTimelineStarted
-              ? item.days
-                ? `${item.days} business day${item.days === 1 ? "" : "s"}`
-                : "Required special process"
-              : awaitingPcbaRule,
-            done:
-              job.workflowCompleted.includes(item.key) ||
-              job.status === "Complete" ||
-              specialProcessSchedule.findIndex(
-                (candidate) => candidate.name === job.status,
-              ) > index,
+            date: hasMechanicalShipments ? (activeMechanicalShipment ? item.date : "") : mechanicalTimelineStarted ? item.date : "",
+            rule: hasMechanicalShipments && activeMechanicalShipment
+              ? `${activeShipmentLabel}: ${item.days ? `${item.days} business day${item.days === 1 ? "" : "s"}` : "Required special process"}`
+              : hasMechanicalShipments ? "All scheduled shipments completed"
+              : mechanicalTimelineStarted
+                ? item.days ? `${item.days} business day${item.days === 1 ? "" : "s"}` : "Required special process"
+                : awaitingPcbaRule,
+            done: hasMechanicalShipments
+              ? allMechanicalShipmentsCompleted || mechanicalWorkflowCompleted.includes(item.key)
+              : job.workflowCompleted.includes(item.key) || job.status === "Complete" ||
+                specialProcessSchedule.findIndex((candidate) => candidate.name === job.status) > index,
+            locked: hasMechanicalShipments && !activeMechanicalShipment,
           })),
           {
             key: "krypton-dock",
             name: `${buildLevel} Dock Date`,
-            date: computedKryptonDockDate,
-            rule: mechanicalTimelineStarted
-              ? "Final tracking and closeout for this assembly job"
-              : awaitingPcbaRule,
-            done:
-              job.workflowCompleted.includes("krypton-dock") ||
-              job.status === "Complete",
+            date: hasMechanicalShipments ? activeMechanicalShipment?.date || completedScheduleDate : computedKryptonDockDate,
+            rule: hasMechanicalShipments
+              ? activeMechanicalShipment
+                ? `${activeShipmentLabel}: Calculated Dock Date`
+                : remainingQuantity > 0 ? "All scheduled shipments completed. Add a shipment for the remaining quantity." : "All scheduled shipments completed"
+              : mechanicalTimelineStarted
+                ? "Final tracking and closeout for this assembly job"
+                : awaitingPcbaRule,
+            done: hasMechanicalShipments ? allMechanicalShipmentsCompleted && remainingQuantity === 0
+              : job.workflowCompleted.includes("krypton-dock") || job.status === "Complete",
+            locked: hasMechanicalShipments && !activeMechanicalShipment,
           },
         ];
   function toggleMilestone(key: string) {
     if (key === "assembly-inputs") return;
+    if (buildLevel !== "PCBA" && hasMechanicalShipments && key !== "shortage-list") {
+      if (!activeMechanicalShipment) return;
+      const { batch } = activeMechanicalShipment;
+      if (key === "krypton-dock") {
+        updateMechanicalShipment(batch.id, { completed: true, workflowCompleted: [...new Set([...mechanicalWorkflowCompleted, "mechanical-assembly", "krypton-dock"])] });
+        return;
+      }
+      const completed = mechanicalWorkflowCompleted.includes(key);
+      updateMechanicalShipment(batch.id, { workflowCompleted: completed
+        ? mechanicalWorkflowCompleted.filter(item => item !== key)
+        : [...mechanicalWorkflowCompleted, key] },
+        key === "mechanical-assembly" ? (completed ? "Mechanical Assembly" : "Testing") : undefined);
+      return;
+    }
     const completed = job.workflowCompleted.includes(key);
     onUpdate({
       workflowCompleted: completed
@@ -11743,7 +11827,7 @@ function JobDrawer({
       ...(key === "kitting" && !completed && ["Waiting on Parts", "Kitting", "On Hold"].includes(job.status) ? { status: "SMT" as JobStatus } : {}),
       ...(key === "smt" && !completed ? { status: "TH ASSY" as JobStatus } : {}),
       ...(key === "krypton-dock"
-        ? { status: completed ? "Shipping QC" : "Complete" }
+        ? { status: completed ? (buildLevel === "PCBA" ? "Shipping QC" : "Testing") : "Complete" }
         : {}),
       ...(key === "mechanical-assembly"
         ? {
@@ -11751,14 +11835,19 @@ function JobDrawer({
               ? (assemblyInputsReady && assemblyShortagesReady(job)
                   ? "Ready for Mechanical Assembly"
                   : buildLevel === "CCA"
-                    ? "Waiting for PCBA"
+                    ? "Waiting for PCBAs"
                     : "Waiting for CCAs")
-              : "Shipping QC",
+              : "Testing",
+            mechanicalStatusManuallySet: false,
           }
         : {}),
     });
   }
   function updateTrackingInformation(value: string) {
+    if (buildLevel !== "PCBA" && hasMechanicalShipments) {
+      if (activeMechanicalShipment) updateMechanicalShipment(activeMechanicalShipment.batch.id, { trackingInformation: value });
+      return;
+    }
     const trackingInformation = value;
     const hasTracking = value.trim().length > 0;
     onUpdate({
@@ -11910,16 +11999,12 @@ function JobDrawer({
       `${inputLevel} Job #${candidate.jobNumber} added to this ${buildLevel} assembly.`,
     );
   }
-  function updateMechanicalShipment(id: string, change: Partial<MechanicalShipment>) {
+  function updateMechanicalShipment(id: string, change: Partial<MechanicalShipment>, statusChange?: JobStatus) {
     const mechanicalShipments = (job.mechanicalShipments ?? []).map((batch) =>
-      batch.id === id ? { ...batch, ...change } : batch,
+      batch.id === id ? { ...batch, ...change, ...(change.completed === false ? { workflowCompleted: (change.workflowCompleted ?? batch.workflowCompleted ?? []).filter(key => key !== "krypton-dock") } : {}) } : batch,
     );
     const completedQuantity = mechanicalShipments.filter((batch) => batch.completed).reduce((sum, batch) => sum + Number(batch.quantity || 0), 0);
-    const calculatedDates = mechanicalShipments.reduce<string[]>((dates, batch, index) => {
-      const base = index === 0 ? latestLinkedReleaseDate(job, jobs) : dates[index - 1];
-      dates.push(batch.dockDateOverride || addBusinessDays(base, batch.mechanicalTurnDays));
-      return dates;
-    }, []);
+    const calculatedDates = mechanicalShipmentDates({ ...job, mechanicalShipments }, jobs);
     const quantityReleases = mechanicalShipments
       .map((batch, index) => ({ batch, index }))
       .filter(({ batch }) => batch.completed)
@@ -11928,7 +12013,13 @@ function JobDrawer({
       mechanicalShipments,
       completedQuantity,
       quantityReleases,
-      ...(completedQuantity >= quantityNumber(job.quantity) ? { status: "Complete" as JobStatus } : {}),
+      ...(quantityNumber(job.quantity) > 0 && completedQuantity >= quantityNumber(job.quantity) && mechanicalShipments.every(batch => batch.completed)
+        ? { status: "Complete" as JobStatus }
+        : job.status === "Complete"
+          ? { status: "Testing" as JobStatus, mechanicalStatusManuallySet: false, workflowCompleted: job.workflowCompleted.filter(key => key !== "krypton-dock") }
+          : statusChange ? { status: statusChange, mechanicalStatusManuallySet: false }
+          : change.completed === true && job.status === "Testing" && mechanicalShipments.some(batch => !batch.completed)
+            ? { status: "Mechanical Assembly" as JobStatus, mechanicalStatusManuallySet: false } : {}),
     });
   }
   function removeMechanicalShipment(id: string) {
@@ -11936,11 +12027,7 @@ function JobDrawer({
     const completedQuantity = mechanicalShipments
       .filter((batch) => batch.completed)
       .reduce((sum, batch) => sum + Number(batch.quantity || 0), 0);
-    const calculatedDates = mechanicalShipments.reduce<string[]>((dates, batch, index) => {
-      const base = index === 0 ? latestLinkedReleaseDate(job, jobs) : dates[index - 1];
-      dates.push(batch.dockDateOverride || addBusinessDays(base, batch.mechanicalTurnDays));
-      return dates;
-    }, []);
+    const calculatedDates = mechanicalShipmentDates({ ...job, mechanicalShipments }, jobs);
     const quantityReleases = mechanicalShipments
       .map((batch, index) => ({ batch, index }))
       .filter(({ batch }) => batch.completed)
@@ -11950,7 +12037,7 @@ function JobDrawer({
       completedQuantity,
       quantityReleases,
       ...(job.status === "Complete" && completedQuantity < quantityNumber(job.quantity)
-        ? { status: "Shipping QC" as JobStatus }
+        ? { status: "Testing" as JobStatus, mechanicalStatusManuallySet: false, workflowCompleted: job.workflowCompleted.filter(key => key !== "krypton-dock") }
         : {}),
     });
     notify("Shipment batch removed.");
@@ -12492,6 +12579,7 @@ function JobDrawer({
                   const status = event.target.value as JobStatus;
                   onUpdate({
                     status,
+                    ...(buildLevel !== "PCBA" ? { mechanicalStatusManuallySet: true } : {}),
                     ...(buildLevel !== "PCBA" && status === "Mechanical Assembly"
                       ? {
                           mechanicalAssemblyStartDate:
@@ -12509,8 +12597,8 @@ function JobDrawer({
                 }}
               >
                 {Array.from(new Set([
-                  ...(partKit ? ["Waiting on Parts", "On Hold", ...(job.status === "Complete" ? ["Complete"] : [])] : jobStatuses),
-                  ...orderedSpecialProcesses(job).map((process) =>
+                  ...(partKit ? ["Waiting on Parts", "On Hold", ...(job.status === "Complete" ? ["Complete"] : [])] : buildLevel !== "PCBA" ? mechanicalJobStatuses : jobStatuses),
+                  ...(buildLevel === "PCBA" ? orderedSpecialProcesses(job) : []).map((process) =>
                     specialProcessLabel(job, process),
                   ),
                 ])).map((item) => (
@@ -12639,7 +12727,7 @@ function JobDrawer({
                   </div>
                 </div>
                 <div className="shipment-schedule-title">
-                  <div><strong>Split shipment schedule</strong><small>Each batch uses its own Mechanical Turn Time. Later dock dates start from the prior batch.</small></div>
+                  <div><strong>Split shipment schedule</strong><small>Each batch uses its own Mechanical Turn Time. Later dock dates start from the prior batch. The workflow follows the earliest unfinished shipment.</small></div>
                   <button type="button" className="button secondary small" onClick={addMechanicalShipment}><Plus size={15} /> Add shipment</button>
                 </div>
                 <div className="mechanical-shipment-list">
@@ -12651,7 +12739,7 @@ function JobDrawer({
                         <div className="shipment-heading"><strong>Shipment {index + 1}</strong><button type="button" className="shipment-remove" onClick={() => removeMechanicalShipment(batch.id)} aria-label={`Remove shipment ${index + 1}`}><Trash2 size={16} /> Remove</button></div>
                         <label>QTY<BufferedInput className={batch.quantity === "" ? "missing-input" : ""} type="text" inputMode="numeric" value={batch.quantity} onChange={(event) => updateMechanicalShipment(batch.id, { quantity: event.target.value === "" ? "" : Math.max(1, Number(event.target.value) || 1) })} /></label>
                         <label>MECH Turn Time<BufferedInput type="text" inputMode="numeric" value={batch.mechanicalTurnDays} onChange={(event) => updateMechanicalShipment(batch.id, { mechanicalTurnDays: Math.max(0, Number(event.target.value.replace(/[^0-9]/g, "")) || 0) })} /></label>
-                        <label>Calculate Dock Date<BufferedInput type="date" value={shipmentDates[index] ?? ""} onChange={(event) => updateMechanicalShipment(batch.id, { dockDateOverride: event.target.value })} /></label>
+                        <label>Calculated Dock Date<BufferedInput type="date" value={shipmentDates[index] ?? ""} onChange={(event) => updateMechanicalShipment(batch.id, { dockDateOverride: event.target.value })} /></label>
                         <label className="shipment-tracking">Tracking information<BufferedInput value={batch.trackingInformation} onChange={(event) => updateMechanicalShipment(batch.id, { trackingInformation: event.target.value })} /></label>
                         <label className="shipment-complete"><BufferedInput type="checkbox" checked={batch.completed} onChange={(event) => updateMechanicalShipment(batch.id, { completed: event.target.checked })} /> Completed Shipment</label>
                       </div>
@@ -12741,7 +12829,7 @@ function JobDrawer({
             <h3>Workflow timeline</h3>
             <div className="milestone-list">
               {milestones.map((milestone, index) => (
-                <article key={milestone.name} className={milestone.done ? "done" : ""}>
+                <article key={hasMechanicalShipments && buildLevel !== "PCBA" && milestone.key !== "assembly-inputs" && milestone.key !== "shortage-list" ? `${activeMechanicalShipment?.batch.id ?? "finished"}-${milestone.key}` : milestone.name} className={milestone.done ? "done" : ""}>
                   <button
                     className="milestone-node"
                     aria-label={`${milestone.done ? "Reopen" : "Complete"} ${milestone.name}`}
@@ -12777,12 +12865,12 @@ function JobDrawer({
                       </small>
                     </span>
                   )}
-                  {milestone.key === "krypton-dock" && (
+                  {milestone.key === "krypton-dock" && (!hasMechanicalShipments || activeMechanicalShipment || buildLevel === "PCBA") && (
                     <div className="krypton-dock-controls">
                       <label className="tracking-information-field">
                         Tracking Information
                         <BufferedInput
-                          value={job.trackingInformation ?? ""}
+                          value={buildLevel !== "PCBA" && hasMechanicalShipments ? activeMechanicalShipment?.batch.trackingInformation ?? "" : job.trackingInformation ?? ""}
                           onChange={(event) => updateTrackingInformation(event.target.value)}
                           placeholder="Carrier, tracking number, or shipment details"
                         />
@@ -12836,8 +12924,8 @@ function JobDrawer({
                   />
                 </label>
               )}
-              {!partKit && <label>
-                {buildLevel === "PCBA" ? "Assembly turn days" : "Mechanical assembly turn days"}
+              {!partKit && (buildLevel === "PCBA" || !hasMechanicalShipments) && <label>
+                {buildLevel === "PCBA" ? "Assembly turn days" : "Mechanical assembly turn days (no split shipments scheduled)"}
                 <BufferedInput
                   type="number"
                   min="0"
@@ -13142,7 +13230,7 @@ function JobDrawer({
                 <ImageIcon size={16} /> {shortageScanState}
               </div>
             )}
-            <ShortageEditor job={job} onUpdate={onUpdate} notify={notify} />
+            <ShortageEditor job={job} jobs={jobs} onUpdate={onUpdate} notify={notify} />
           </section>
           <section className="drawer-section">
             <h3>Notes</h3>

@@ -104,11 +104,11 @@ try {
   const waitDownload=page.waitForEvent("download");await page.getByRole("button",{name:"V84 Demo OOR",exact:true}).click();
   const dl=await waitDownload;const wb=XLSX.readFile(await dl.path());
   assert.deepEqual(wb.SheetNames,["On Schedule Jobs","On Production Jobs"]);
-  const schedule=XLSX.utils.sheet_to_json(wb.Sheets["On Schedule Jobs"],{header:1});
-  const prod=XLSX.utils.sheet_to_json(wb.Sheets["On Production Jobs"],{header:1});
-  assert.deepEqual(schedule[0],["Job#","KSID","PN Name","PN# and Rev","QTY","PO#","Level/Type","Krypton Dock Date","My Last Comment"]);
-  assert.deepEqual(prod[0],["Job#","KSID","PN Name","PN# and Rev","QTY","PO#","Level/Type","Status","Krypton Dock Date","My Last Comment"]);
-  assert.equal(schedule[1][0],"84002");assert.equal(prod[1][0],"84001");assert.equal(prod[1][7],"SMT");assert.equal(prod[1][3],"PN84001 Rev A");assert.equal(prod[1][8].length,10);assert.equal(prod[1][9],"Latest status 84001");assert.equal(schedule.length,2);assert.equal(prod.length,2);
+  const schedule=XLSX.utils.sheet_to_json(wb.Sheets["On Schedule Jobs"],{header:1,range:"B8:J9"});
+  const prod=XLSX.utils.sheet_to_json(wb.Sheets["On Production Jobs"],{header:1,range:"B8:K9"});
+  assert.deepEqual(schedule[0],["Job#","KSID","PN Name","PN# and Rev","QTY","PO#","Level/Type","Krypton Dock Date","Comments"]);
+  assert.deepEqual(prod[0],["Job#","KSID","PN Name","PN# and Rev","QTY","PO#","Level/Type","Status","Krypton Dock Date","Comments"]);
+  assert.equal(schedule[1][0],"84002");assert.equal(prod[1][0],"84001");assert.equal(prod[1][7],"SMT");assert.equal(prod[1][3],"PN84001 Rev A");assert.equal(typeof prod[1][8],"number");assert.match(prod[1][9],/Latest status 84001/);assert.match(prod[1][9],/PARTpending \(component\).*01\/20\/2027/);assert.match(prod[1][9],/Refer to Project Confirmation Shortage List/);assert(!prod[1][9].includes("KSP"));assert(!prod[1][9].includes("PARTreceived"));assert.equal(wb.Sheets["On Schedule Jobs"].B2.v,"V84 Demo OOR");assert.equal(wb.Sheets["On Schedule Jobs"].G6.v,"1 job");const zip=XLSX.CFB.read(fs.readFileSync(await dl.path()),{type:"buffer"});assert(zip.FullPaths.some(p=>p.endsWith("/xl/media/image.png")));assert(zip.FullPaths.some(p=>p.endsWith("/xl/tables/table1.xml")));assert(zip.FullPaths.some(p=>p.endsWith("/xl/tables/table2.xml")));assert.equal(schedule.length,2);assert.equal(prod.length,2);
   await page.evaluate(()=>{window.__TAURI_INTERNALS__={invoke:async(command,args)=>{window.__native={command,args};return "C:\\Test\\OOR.xlsx"}}});
   await page.getByRole("button",{name:"V84 Demo OOR",exact:true}).click();
   await page.waitForFunction(()=>window.__native?.command==="save_export_file");

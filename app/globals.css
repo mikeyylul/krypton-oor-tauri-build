@@ -5759,6 +5759,7 @@ button:disabled {
   font-size: 9px;
 }
 .production-status.waiting-for-pcba,
+.production-status.waiting-for-pcbas,
 .production-status.waiting-for-ccas {
   background: #fff1da;
   color: #a3600d;
