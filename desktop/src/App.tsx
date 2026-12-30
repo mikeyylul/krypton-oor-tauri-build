@@ -3332,7 +3332,7 @@ export default function Home() {
           <div>
             <p className="eyebrow">Krypton Solutions OOR</p>
             <h1>{title}</h1>
-            <p className="date-line">Version 85 · {dateLabel(chicagoDateKey())}</p>
+            <p className="date-line">Version 85.1 · {dateLabel(chicagoDateKey())}</p>
           </div>
           <div className="topbar-actions">
             {(activeView === "commercial" || activeView === "aerospace") && (
@@ -5256,17 +5256,34 @@ function ShortageEditor({
     }));
     const rowBackground = (row: typeof rows[number]) => row.className === "pending" ? "#fff2a8" : row.className === "customer-supplied" ? "#dbeafe" : row.className === "dock-impact" || row.className === "obsolete" ? "#fee2e2" : "#ffffff";
     const tableHtml = `<table style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:13px"><thead><tr>${["PN#", "QTY", "DUE DATE", "Additional Comments"].map((value) => `<th style="border:1px solid #aab4c4;padding:8px;text-align:left;background:#e9eef6">${value}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr style="background:${rowBackground(row)}">${[row.pn, row.qty, row.due, row.comments].map((value) => `<td style="border:1px solid #aab4c4;padding:8px;background-color:${rowBackground(row)}" bgcolor="${rowBackground(row)}">${String(value).replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]!)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
-    const pcbDate = job.pcbDockDate ? confirmationDateLabel(job.pcbDockDate) : "Not Set";
+    const pcbDate = job.pcbDockDate ? confirmationDateLabel(job.pcbDockDate) : "";
     const dock = jobKryptonDockDate(job, jobs);
-    const dockDate = dock ? confirmationDateLabel(dock) : "Not Set";
-    const intro = [
-      "This is the shortage list for this project.",
-      "Please review and provide any necessary comments on the HIGHLIGHTED ITEMS. Please note that components that are not highlighted do not affect the projected dock date.",
-      (!isPartKit(job) && jobBuildLevel(job) === "PCBA" ? (job.pcbDockDate ? "PCBs are expected to arrive on " + pcbDate + ". " : "PCB arrival date is not yet set. ") : "") +
-        (dock ? "Based on the longest lead item, our projected Krypton dock date is " + dockDate + "." : "The projected Krypton dock date is not yet set."),
-    ];
-    const html = intro.map(text => "<p style='font-family:Arial,sans-serif;font-size:13px'>" + escapeEmailHtml(text).replace("HIGHLIGHTED ITEMS", "<strong>HIGHLIGHTED ITEMS</strong>") + "</p>").join("") + tableHtml;
-    const plain = [...intro, "", "PN#\tQTY\tDUE DATE\tAdditional Comments", ...rows.map((row) => [row.pn, row.qty, row.due, row.comments].join("\t"))].join("\n");
+    const dockDate = dock ? confirmationDateLabel(dock) : "";
+    const pcbApplicable = !isPartKit(job) && jobBuildLevel(job) === "PCBA";
+    const shortageReview = "This is the shortage list for this project. Please review and provide any necessary comments on the HIGHLIGHTED ITEMS. Components that are not highlighted do not affect the dock date.";
+    const longestLeadDock = dockDate ? "Based on the longest lead item, Krypton's Dock Date will be " + dockDate + "." : "Krypton's Dock Date is not yet set.";
+    const productionDock = dockDate ? "Based on the remaining production turn time, Krypton's Dock Date will be " + dockDate + "." : "Krypton's Dock Date is not yet set.";
+    let intro: string;
+    if (pcbApplicable && allComplete && job.pcbArrived) {
+      intro = "Shortage list is completed and PCBs have been received! All materials are available for assembly. " + productionDock;
+    } else if (pcbApplicable && allComplete) {
+      intro = "Shortage list is completed! " + (pcbDate ? "PCBs are to arrive on " + pcbDate + "." : "PCB arrival date is not yet set.") + " " + longestLeadDock;
+    } else if (pcbApplicable && job.pcbArrived) {
+      intro = "PCBs have been received! " + shortageReview + " " + longestLeadDock;
+    } else if (pcbApplicable) {
+      intro = shortageReview + " " + (pcbDate ? "PCBs are expected to arrive on " + pcbDate + "." : "PCB arrival date is not yet set.") + " " + longestLeadDock;
+    } else if (allComplete) {
+      intro = "Shortage list is completed! " + (isPartKit(job)
+        ? (dockDate ? "Krypton's Dock Date is " + dockDate + "." : "Krypton's Dock Date is not yet set.")
+        : productionDock);
+    } else {
+      intro = shortageReview + " " + longestLeadDock;
+    }
+    // Keep both clipboard representations as a single paragraph. A completed
+    // shortage list has no table; only actual outstanding items are included.
+    const showTable = !allComplete && rows.length > 0;
+    const html = "<p style='font-family:Arial,sans-serif;font-size:13px'>" + escapeEmailHtml(intro).replace("HIGHLIGHTED ITEMS", "<strong>HIGHLIGHTED ITEMS</strong>") + "</p>" + (showTable ? tableHtml : "");
+    const plain = intro + (showTable ? ["", "", "PN#\tQTY\tDUE DATE\tAdditional Comments", ...rows.map((row) => [row.pn, row.qty, row.due, row.comments].join("\t"))].join("\n") : "");
     try {
       if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
         await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([plain], { type: "text/plain" }) })]);

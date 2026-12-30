@@ -1,4 +1,4 @@
-Krypton Solutions OOR 85.0.0 for Windows 11 x64
+Krypton Solutions OOR 85.1.0 for Windows 11 x64
 Rebuilt from Version 69 with the requested Version 70–83 changes.
 
 Open Overview and click Weekly Report below the overview summary cards.
@@ -41,3 +41,5 @@ Version 84: Kitting completion advances to SMT; customer OOR worksheets and inli
 Version 84.1: Job Excel Format starts in normal layout; click once to show selection controls, then click again to copy selected active jobs and restore the layout, or exit without copying if no jobs are selected.
 
 Version 85: Branded customer OOR Excel tables with logo, Comments and manufacturer PN/PCB longest lead material. CCA/LRU-specific statuses and chronological one-shipment workflow with split shipment turn times and dock dates.
+
+Version 85.1: Copy Customer Table now selects the approved single-paragraph message based on PCB and shortage receipt status, omitting the table when no items remain.

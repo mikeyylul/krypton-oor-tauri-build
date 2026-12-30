@@ -39,7 +39,7 @@ try {
   await page.getByRole("button",{name:"Copy Customer Table",exact:true}).click();
   await page.waitForFunction(()=>typeof window.__html==="string");
   const html=await page.evaluate(()=>window.__html);
-  assert.match(html,/This is the shortage list/);assert.match(html,/HIGHLIGHTED ITEMS/);assert.match(html,/01\/08\/2027/);assert.match(html,/#fff2a8/);assert.match(html,/PARTpending/);assert(!html.includes("PARTreceived"));
+  assert.match(html,/This is the shortage list/);assert.match(html,/HIGHLIGHTED ITEMS/);assert.match(html,/PCBs have been received!/);assert(!html.includes("01/08/2027"));assert.match(html,/#fff2a8/);assert.match(html,/PARTpending/);assert(!html.includes("PARTreceived"));
   await comments.fill("No issue");await comments.blur();await page.waitForFunction(()=>document.querySelectorAll(".shortage-row.pending-row").length===0);
   await comments.fill("PENDING confirmation");await comments.blur();await page.waitForFunction(()=>document.querySelectorAll(".shortage-row.pending-row").length===1);
   await page.getByRole("button",{name:"Complete Kitting Assembly",exact:true}).click();
